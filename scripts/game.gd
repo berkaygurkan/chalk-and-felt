@@ -2039,7 +2039,8 @@ func _draw_overlay() -> void:
 	var human := _human_turn()
 	var in_game := st != St.MENU
 	if in_game and ((st == St.AIM and human) or (st == St.BOT and bot_phase >= 1) or (st == St.REMOTE and remote_seen and not remote_place)):
-		_draw_guide(o)
+		if st == St.AIM and human:
+			_draw_guide(o)   # kılavuz yalnız kendi sırada; rakibin (bot/online) yalnız ıstakası görünür
 		var pull := power if (dragging or st == St.BOT or st == St.REMOTE) else 0.0
 		_draw_cue(o, w2s(sim.pos[0]), aim_dir, _rpx() + 3.0 + pull * 70.0, 1.0)
 	if in_game and st != St.ROLLING and not dragging:

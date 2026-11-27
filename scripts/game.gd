@@ -2187,7 +2187,11 @@ func _rail_dist(p: Vector2, d: Vector2) -> float:
 func _draw_cue(o: Node2D, base: Vector2, dir: Vector2, gap: float, alpha: float) -> void:
 	if view != null:
 		var rp := _rpx()
-		view.show_cue(sim.pos[0], dir, maxf(gap - rp, 0.0) / rp * R, alpha)
+		var others: Array = []
+		for i in range(1, sim.pos.size()):
+			if sim.on_table[i]:
+				others.append(sim.pos[i])
+		view.show_cue(sim.pos[0], dir, maxf(gap - rp, 0.0) / rp * R, alpha, others)
 		return
 	var u := -dir
 	if cue_tex != null:
@@ -3629,6 +3633,26 @@ func _autoshot() -> void:
 	if path == "":
 		return
 	match scene:
+		"cueover":   # ıstakanın arkasında top: ıstaka kalkıp üstünden geçmeli (yakın çekim)
+			_new_game("practice")
+			for i in range(1, sim.pos.size()):
+				sim.on_table[i] = false
+			sim.pos[0] = Vector2(0.0, 0.0)
+			sim.on_table[1] = true
+			sim.pos[1] = Vector2(-0.09, 0.004)
+			sim.on_table[2] = true
+			sim.pos[2] = Vector2(-0.30, -0.006)
+			sim.on_table[3] = true
+			sim.pos[3] = Vector2(0.6, 0.0)
+			st = St.AIM
+			aim_dir = Vector2.RIGHT
+			_update_aim()
+			view.zoom_t = 3.0
+			view.focus_on(Vector2(-0.15, 0.0))
+			view.zoom = view.zoom_t
+			view.center = view.center_t
+			view._apply_camera()
+			_sync_all()
 		"netmenu", "nethost":   # "Arkadaşla oyna" paneli (masa kodu düğmeleri) / kod bekleyen ev sahibi; sunucuya bağlanmaz
 			if net.relay_url == "":
 				net.relay_url = "wss://ornek.invalid"

@@ -712,8 +712,10 @@ func pocket_anim(i: int, k: int, pk: Vector3) -> void:
 	drop_tw[i] = tw
 
 
-## İsteka: uç beyaz topun arkasında gap (metre) uzakta, dip hafif yukarıda
-func show_cue(cue_pos: Vector2, dir: Vector2, gap: float, alpha: float) -> void:
+## İsteka: uç beyaz topun arkasında gap (metre) uzakta, dip hafif yukarıda.
+## others: masadaki diğer topların (x, y) konumları — ıstakanın arkasında top varsa oyuncu gibi ıstakayı kaldırır
+## (açı, ıstaka gövdesi topun üstünden temiz geçecek kadar; yoksa 6°).
+func show_cue(cue_pos: Vector2, dir: Vector2, gap: float, alpha: float, others: Array = []) -> void:
 	if alpha <= 0.01:
 		cue.visible = false
 		return
@@ -722,6 +724,20 @@ func show_cue(cue_pos: Vector2, dir: Vector2, gap: float, alpha: float) -> void:
 	var tip := Vector3(cue_pos.x, R, cue_pos.y) - d * (R + gap)
 	var back := -d
 	var elev := deg_to_rad(6.0)
+	var tip2 := Vector2(tip.x, tip.z)
+	var b2 := Vector2(back.x, back.z)
+	for p in others:
+		var rel: Vector2 = (p as Vector2) - tip2
+		var s := rel.dot(b2)                      # ıstaka boyunca uzaklık (uçtan geriye)
+		if s <= 0.0 or s > 1.5:
+			continue
+		var h := absf(rel.cross(b2))              # yanal uzaklık
+		var clear := R + 0.0065 + s * 0.006 + 0.004   # top yarıçapı + ıstaka yarıçapı (uç 6.5 mm → dip ~15 mm) + pay
+		if h >= clear:
+			continue
+		var need := sqrt(clear * clear - h * h)   # ıstaka ekseninin top merkezinden bu kadar yukarıda olması gerek
+		elev = maxf(elev, atan2(need, s))
+	elev = minf(elev, deg_to_rad(45.0))
 	var axis := (back * cos(elev) + Vector3.UP * sin(elev)).normalized()
 	var x := axis
 	var z := x.cross(Vector3.UP).normalized()

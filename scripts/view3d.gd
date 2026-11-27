@@ -15,6 +15,7 @@ var lamp_xs: Array = [-0.8, 0.0, 0.8]
 var cam: Camera3D
 var balls: Array[MeshInstance3D] = []
 var drop_tw: Array = []
+var blur_on: Array[bool] = []   # topa hareket bulanıklığı uygulanıyor mu
 var cue: Node3D
 var cue_len := 1.47
 var hud_frac := 46.0 / 540.0      # ekranın üstündeki arayüz şeridi (kamera masayı altına ortalar)
@@ -124,6 +125,7 @@ func set_table(sim: PoolSim, colors: Array, kinds: Array) -> void:
 	balls.clear()
 	blobs.clear()
 	drop_tw.clear()
+	blur_on.clear()
 	in_bag.clear()
 	ball_kind.clear()
 	for l in lamps:
@@ -498,6 +500,7 @@ func _make_balls(colors: Array, kinds: Array) -> void:
 		add_child(mi)
 		balls.append(mi)
 		drop_tw.append(null)
+		blur_on.append(false)
 		in_bag.append(-1)
 		ball_kind.append(int(kinds[i]))
 		var bl := MeshInstance3D.new()
@@ -544,6 +547,18 @@ func sync_ball(i: int, sim: PoolSim) -> void:
 		var rw := _m * sim.rot[i] * _m.transposed()
 		b.transform = Transform3D(rw, Vector3(sim.pos[i].x, R, sim.pos[i].y))
 		_place_blob(i, b.position)
+		# hareket bulanıklığı: bu karedeki dönüş (açısal hız × kare süresi), topun yerel ekseninde
+		var ww: Vector3 = _m * sim.spin[i]
+		var wl := ww.length()
+		var ang := minf(wl * clampf(get_process_delta_time(), 1.0 / 240.0, 1.0 / 20.0), TAU)
+		var m := b.material_override as ShaderMaterial
+		if ang >= 0.08:
+			m.set_shader_parameter("blur_axis", (rw.transposed() * (ww / wl)).normalized())
+			m.set_shader_parameter("blur_ang", ang)
+			blur_on[i] = true
+		elif blur_on[i]:
+			m.set_shader_parameter("blur_ang", 0.0)
+			blur_on[i] = false
 	elif drop_tw[i] == null and in_bag[i] < 0:
 		b.visible = false
 		blobs[i].visible = false

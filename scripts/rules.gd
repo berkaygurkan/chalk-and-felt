@@ -63,7 +63,8 @@ func left_before_shot(sim: PoolSim) -> int:
 
 
 ## Vuruş bitince çağrılır. Dönen: foul, reason, cont (sıra devam), winner, respot8, assigned
-func evaluate(first_hit: int, rail_after: bool, pocketed: Array[int], left_before: int) -> Dictionary:
+## call: siyah için seçilen cep indeksi, pocket8: 8'in girdiği cep (-1 = çağrı yok / girmedi). call < 0 ise eski davranış (herhangi cep).
+func evaluate(first_hit: int, rail_after: bool, pocketed: Array[int], left_before: int, call: int = -1, pocket8: int = -1) -> Dictionary:
 	var p := current
 	var o := 1 - p
 	var r := {"foul": false, "reason": "", "cont": false, "winner": -1, "respot8": false, "assigned": 0}
@@ -95,7 +96,11 @@ func evaluate(first_hit: int, rail_after: bool, pocketed: Array[int], left_befor
 			r["respot8"] = true
 			objs.erase(8)
 		elif g != 0 and left_before == 0 and not r["foul"]:
-			r["winner"] = p
+			if call >= 0 and pocket8 >= 0 and pocket8 != call:
+				r["winner"] = o
+				r["reason"] = "8 yanlış cebe girdi"
+			else:
+				r["winner"] = p
 		else:
 			r["winner"] = o
 			r["reason"] = "8 numara erken düştü" if not r["foul"] else "8 numara faulle düştü"
@@ -129,8 +134,25 @@ func begin_shot(sim: PoolSim) -> void:
 func judge(_sim: PoolSim, shot: Dictionary) -> Dictionary:
 	var pots: Array[int] = []
 	pots.assign(shot["pots"])
-	var r := evaluate(int(shot["first"]), bool(shot["rail"]), pots, left_before)
+	var r := evaluate(int(shot["first"]), bool(shot["rail"]), pots, left_before, int(shot.get("call", -1)), int(shot.get("pocket8", -1)))
 	r["respot"] = [8] if r["respot8"] else []
 	r["zone"] = Zone.ANY if r["foul"] else Zone.NONE
 	r["penalty"] = 0
 	return r
+
+
+## Çağrı için varsayılan cep: 8'den bakınca beyaz→8 doğrultusunda en iyi hizalanan cep (bot çağrı vermediyse / test için)
+static func auto_call(sim: PoolSim, cue: Vector2) -> int:
+	var p8: Vector2 = sim.pos[8]
+	var d := (p8 - cue).normalized()
+	var best := -1
+	var bs := -2.0
+	for k in sim.pockets.size():
+		var to_p: Vector2 = sim.pocket_aim[k] - p8
+		if to_p.length() < 1e-4:
+			continue
+		var sc := d.dot(to_p.normalized())
+		if sc > bs:
+			bs = sc
+			best = k
+	return best

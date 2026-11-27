@@ -11,7 +11,7 @@ extends Node
 
 const PORT_DEFAULT := 24566
 var PORT := int(OS.get_environment("CF_PORT")) if OS.get_environment("CF_PORT") != "" else PORT_DEFAULT   # testler ayrı port (CF_PORT) kullanır: kullanıcının açık oyununa bağlanmasın
-const VERSION := 2              # v0.10: faul seçimi (choice), snooker tam kurallar; iki tarafın oyun/protokol sürümü aynı olmalı
+const VERSION := 3              # v0.10: faul seçimi (choice), snooker tam kurallar; iki tarafın oyun/protokol sürümü aynı olmalı
 const DEV_APP_ID := 480         # Spacewar — gerçek App ID gelene kadar
 const STEAM_APP_ID := 0         # Steamworks App ID gelince buraya
 const WATCH_HZ := 10.0

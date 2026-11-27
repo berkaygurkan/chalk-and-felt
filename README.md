@@ -18,11 +18,11 @@ Real 3D balls, real cushion and spin physics, a window small enough to keep in t
 
 | | |
 |---|---|
-| **8-ball** | Open table, groups, fouls, ball in hand, win on the 8. Two easy-to-read groups: **solids** (plain color) and **stripes** (ivory ball with a bold color band) — no numbers to squint at. |
+| **8-ball** | Open table, groups, fouls, ball in hand; **call your pocket for the 8** (click a pocket). Classic ball colors: solids and stripes, each with a small ivory circle — no tiny numbers to squint at. |
 | **Snooker** | 12 ft table with 6, 10 or 15 reds, the D, re-spotting, fouls and misses, free ball, frame clock. |
 | **Backgammon** | Classic rules, bot opponent, real dice and checker sounds. |
-| **Physics** | A deterministic, fixed-step simulation: sliding vs. rolling, side and top/back spin, cushions that take spin, rounded snooker jaws. Spin is shown exactly as the simulation computes it — balls never "turn to face you". |
-| **Bot** | Plans with ghost-ball candidates, tests them on a copy of the table, then misses like a human of the chosen skill. |
+| **Physics** | A deterministic, fixed-step simulation: sliding vs. rolling, side and top/back spin, cushions that take spin, rounded snooker jaws. Spin is shown exactly as the simulation computes it, with motion blur on fast-spinning balls. |
+| **Bot** | Four levels: Easy, Medium, Hard, **Pro**. Hard and Pro test every candidate shot with small aiming errors, weigh the chance to pot against what a miss leaves the opponent, play position for the next ball and choose safeties and kicks when there is no good pot. |
 | **Online** | Table code (no ports, no VPN), Steam invite, or direct IP on your local network. |
 | **Small window** | Borderless, drag from the top bar, resize from the corner. Mouse wheel to zoom in on a shot. |
 
@@ -83,4 +83,4 @@ There is **no license** yet, which means all rights are reserved: you can read t
 - **İndir:** [Releases](../../releases/latest) → `ChalkAndFelt-Windows.zip` → zip'i aç → `ChalkAndFelt.exe`. Windows uyarı verirse **Ek bilgi → Yine de çalıştır**.
 - **Arkadaşla:** biriniz **Menü → Arkadaşla oyna → Masa kur (kodla)** der, ekranda çıkan kodu arkadaşına söyler. Arkadaşın kodu kutuya yazıp **Katıl**'a basar. Port açmak, VPN ya da Steam gerekmez. İkiniz de aynı sürümü kullanmalısınız.
 - **Vuruş:** fareyle nişan al, tuşu basılı tut, geri çek, bırak. Sağ üstteki küçük top: falso. Tekerlek: yakınlaş.
-- **8 top grupları:** **düz** (tek renk) ve **çizgili** (beyaz top üstünde kalın renk bandı). Numara yok; toplar küçük pencerede de rahat ayırt edilir.
+- **8 top:** gerçek top renkleri, düz ve çizgili; siyahı atarken cebi seç (cebe tıkla). Bot: Kolay, Orta, Zor, **Pro**.

@@ -16,8 +16,8 @@ const CUSHION_W := 0.042
 const WOOD_W := 0.075
 const SPIN_C := Vector2(866, 23)
 const SPIN_R := 18.0
-const BALL_COLORS := [Color("f4f1e6"), Color("f2c200"), Color("1f5fd0"), Color("d8281e"), Color("b04cc8"),
-		Color("f07c12"), Color("19b5a5"), Color("e2508a"), Color("161616")]
+const BALL_COLORS := [Color("f4f1e6"), Color("f2c200"), Color("1f5fd0"), Color("d8281e"), Color("8e3aa8"),
+		Color("f07c12"), Color("0e7a3c"), Color("8a2434"), Color("161616")]
 ## Snooker topları (küçük boyda ayrışsın: kahve kırmızıdan sarıya kayık, yeşil çuhadan koyu) — tarif §6
 const SNK_COLORS := [Color("f4efe2"), Color("f2c40f"), Color("0d5a2a"), Color("7a4a22"), Color("1f4fbf"), Color("ff6f9f"),
 		Color("141414"), Color("b5121b")]
@@ -26,8 +26,8 @@ enum St { MENU, AIM, PLACE, ROLLING, BOT, OVER, REMOTE, WAIT, CHOICE }   # CHOIC
 
 var st := St.MENU
 var mode := ""               # bot | local | practice
-var skill_names := ["Kolay", "Orta", "Zor"]
-var skill_vals := [0.25, 0.6, 0.9]
+var skill_names := ["Kolay", "Orta", "Zor", "Pro"]
+var skill_vals := [0.25, 0.9, 0.9, 0.9]   # Orta = eski Zor; Zor/Pro farkını bot.level yapar
 var skill_i := 1
 var players := ["Sen", "Bot"]
 var breaker := 0
@@ -91,6 +91,10 @@ var last_power := 0.0
 var shot_first := -1
 var shot_rail := false
 var shot_pots: Array[int] = []
+var shot_call := -1                 # 8 top: vuruşun siyah için çağrılan cebi (-1 yok)
+var shot_pocket8 := -1              # 8'in girdiği cep
+var call_pocket := -1               # bu ziyaretin siyah cebi seçimi (görsel + vuruş); ziyaret boyunca kalır
+var call_seat := -1
 var shot_dir := Vector2.ZERO        # snooker: itme (değen top) kontrolü için vuruş yönü
 var shot_snap := {}                 # vuruş öncesi masa (miss: "toplar geri")
 var foul_pend := {}                 # snooker faulü sonrası bekleyen seçim: {offender, options, zone, miss, free_ball}
@@ -472,6 +476,7 @@ func _new_game(m: String, start: Dictionary = {}) -> void:
 	if m == "bot":
 		players = ["Sen", "Bot (%s)" % skill_names[skill_i]]
 		bot.skill = skill_vals[skill_i]
+		bot.set("level", skill_i)   # 0-3 (PoolBot.level; bot.gd güncellenene dek set ile)
 	elif m == "local":
 		players = ["Oyuncu 1", "Oyuncu 2"]
 	elif m == "net":
@@ -534,6 +539,9 @@ func _human_turn() -> bool:
 
 ## zone: GameRules.Zone — NONE ise beyaz olduğu yerden oynanır, değilse top elde (bölge içine yerleştirilir)
 func _start_turn(zone: int, is_break: bool = false) -> void:
+	if is_break or rules.current != call_seat:
+		call_pocket = -1   # siyah cebi seçimi ziyaret boyunca kalır, sıra değişince sıfırlanır
+	call_seat = rules.current
 	dragging = false
 	power = 0.0
 	place_zone = zone
@@ -957,12 +965,58 @@ func _speed_to_pw(spd: float) -> float:
 	return pow(clampf((spd - 0.25) / (_shot_max() - 0.25), 0.0, 1.0), 1.0 / 1.45)
 
 
+## 8 top: şu anki oyuncunun tek hedefi siyah mi (cep seçimi gerekir; açılış ve antrenmanda değil)
+func _eight_only() -> bool:
+	if _snooker() or mode == "practice" or mode == "" or rules.is_break:
+		return false
+	var tg := rules.targets(sim)
+	return tg.size() == 1 and tg[0] == 8
+
+
+## Tıklanan noktaya (cep yarıçapı x1.6) en yakın cebi siyah çağrısı yap; bulduysa true
+func _pick_call(p: Vector2) -> bool:
+	var w := s2w(p)
+	var best := -1
+	var bd := 1e9
+	for k in sim.pockets.size():
+		var pk := sim.pockets[k]
+		var d := Vector2(pk.x, pk.y).distance_to(w)
+		if d <= pk.z * 1.6 and d < bd:
+			bd = d
+			best = k
+	if best < 0:
+		return false
+	call_pocket = best
+	return true
+
+
+## Siyah için seçili cep: altın halka (nişan sırasında seçilmemişse tüm ceplerde soluk halka)
+func _draw_call(o: Node2D) -> void:
+	if _snooker() or mode == "practice" or mode == "" or st == St.OVER:
+		return
+	var rr := _rpx() * 2.4
+	if st == St.AIM and _human_turn() and call_pocket < 0 and _eight_only():
+		for k in sim.pockets.size():
+			var pk := sim.pockets[k]
+			o.draw_arc(w2s(Vector2(pk.x, pk.y)), rr, 0, TAU, 32, Color(GOLD, 0.45), 2.0, true)
+	if call_pocket >= 0 and call_pocket < sim.pockets.size() and sim.on_table[8]:
+		var q := sim.pockets[call_pocket]
+		var c := w2s(Vector2(q.x, q.y))
+		o.draw_arc(c, rr, 0, TAU, 40, GOLD, 3.5, true)
+		o.draw_arc(c, rr + 5.0, 0, TAU, 40, Color(GOLD, 0.4), 1.5, true)
+
+
 func _shoot(dir: Vector2, pw: float, t: Vector2) -> void:
 	t.y = minf(t.y, _draw_limit(dir))   # banda yapışık beyaz: ıstaka bandın üstünden gelir, alt falso verilemez
 	var speed := _pw_to_speed(pw)
+	shot_call = -1
+	if _eight_only():
+		if call_pocket < 0:
+			call_pocket = EightBall.auto_call(sim, sim.pos[0])   # bot çağrı vermediyse yaklaşık geometri
+		shot_call = call_pocket
 	if mode == "net":
 		# yalnız vuruş gider; karşı taraf aynı fiziği kendisi hesaplar (beyazın yeri: top elde iken değişmiş olabilir)
-		net.send_shot({"q": net_seq, "d": dir, "v": speed, "sd": t.x * 0.5, "vt": -t.y * 0.5, "pw": pw, "c": sim.pos[0]})
+		net.send_shot({"q": net_seq, "d": dir, "v": speed, "sd": t.x * 0.5, "vt": -t.y * 0.5, "pw": pw, "c": sim.pos[0], "call": shot_call})
 	_do_shot(dir, speed, t.x * 0.5, -t.y * 0.5, pw)
 
 
@@ -985,6 +1039,7 @@ func _do_shot(dir: Vector2, speed: float, side: float, vert: float, pw: float) -
 	shot_first = -1
 	shot_rail = false
 	shot_pots.clear()
+	shot_pocket8 = -1
 	sim.shoot(dir, speed, side, vert)
 	tip = Vector2.ZERO   # falso yalnız o vuruş için
 	if view != null and _snooker() and auto_zoom:
@@ -1074,6 +1129,8 @@ func _handle_events() -> void:
 		elif t == PoolSim.EV_POCKET:
 			var i: int = e[1]
 			shot_pots.append(i)
+			if i == 8:
+				shot_pocket8 = int(e[2])
 			_pocket_anim(i, e[2])
 			_play("pocket", 0.9, rng.randf_range(0.95, 1.05))
 	sim.events.clear()
@@ -1116,7 +1173,7 @@ func _end_shot() -> void:
 		if b != 0:
 			stat_pots[shooter] += 1
 	var raw := _net_sim_state() if mode == "net" else {}
-	var res := rules.judge(sim, {"first": shot_first, "rail": shot_rail, "pots": shot_pots, "dir": shot_dir})
+	var res := rules.judge(sim, {"first": shot_first, "rail": shot_rail, "pots": shot_pots, "dir": shot_dir, "call": shot_call, "pocket8": shot_pocket8})
 	rules.apply(sim, res)
 	if mode == "net":
 		var d := _net_state({"q": net_seq, "res": res, "raw": raw, "shooter": shooter})
@@ -1444,6 +1501,10 @@ func _bot_process(dt: float) -> void:
 		bot_from = aim_dir
 		bot_phase = 1
 		bot_t = 0.0
+		if _eight_only():
+			call_pocket = int(bot_out.get("call", -1))
+			if call_pocket < 0:
+				call_pocket = EightBall.auto_call(sim, sim.pos[0])
 	elif bot_phase == 1:
 		var k := clampf(bot_t / 0.6, 0.0, 1.0)
 		k = k * k * (3.0 - 2.0 * k)
@@ -1598,6 +1659,8 @@ func _on_click() -> void:
 			_update_aim()
 			if view != null and _snooker() and auto_zoom:
 				_aim_zoom()
+	elif st == St.AIM and not dragging and _eight_only() and _pick_call(mouse):
+		overlay.queue_redraw()
 	elif st == St.AIM:
 		if dragging:
 			_end_drag()   # sağ tuşla güç dolarken sol tık = iptal
@@ -1620,6 +1683,10 @@ func _begin_pull(btn: int) -> void:
 func _release_pull() -> void:
 	var pw := power
 	_end_drag()
+	if pw > 0.02 and _eight_only() and call_pocket < 0 and _human_turn():
+		_show_toast("Önce siyah için cebi seç")
+		overlay.queue_redraw()
+		return
 	if pw > 0.02:
 		_shoot(aim_dir, pw, tip)
 
@@ -1762,7 +1829,7 @@ func _button(id: String) -> void:
 			if net.mode != "":
 				net.leave()   # rakip hemen "ayrıldı" görsün (zaman aşımını beklemesin)
 			get_tree().quit()
-		"s0", "s1", "s2":
+		"s0", "s1", "s2", "s3":
 			skill_i = int(id.substr(1))
 		"g_pool", "g_snooker":
 			game_id = id.substr(2)
@@ -1982,6 +2049,8 @@ func _draw_overlay() -> void:
 		_draw_cue(o, w2s(sim.pos[0]) - aim_dir * (1.0 - k) * 30.0 * last_power, aim_dir, _rpx() + 3.0, k)
 	if in_game and _snooker() and st == St.AIM and human and mode != "practice":
 		_draw_on_rings(o)
+	if in_game:
+		_draw_call(o)
 	if st == St.PLACE and human:
 		var ok := sim.is_free(sim.pos[0], 0) and rules.in_zone(sim, sim.pos[0], place_zone)
 		if place_zone == GameRules.Zone.KITCHEN:
@@ -2235,6 +2304,8 @@ func _draw_hud(o: Node2D) -> void:
 		elif st == St.AIM:
 			mid = "Sıra: " + _cur_name()
 			col = GOLD
+			if _human_turn() and _eight_only():
+				mid = "Siyah: cebi seç" if call_pocket < 0 else "Siyah → altın cep"
 		elif st == St.REMOTE:
 			mid = _cur_name().split(" ")[0] + (" beyazı yerleştiriyor" if remote_place else " nişan alıyor")
 			col = Color(CREAM, 0.75)
@@ -2695,8 +2766,8 @@ func _draw_menu(o: Node2D) -> void:
 		_btn(o, Rect2(330, y, 300, 40), "Devam et", "resume", false, 17, true)
 		y += 46.0
 	_btn(o, Rect2(330, y, 300, 40), "Bota karşı oyna", "bot", false, 17, menu_from < 0)
-	for i in 3:
-		_btn(o, Rect2(330 + i * 102, y + 45, 96, 28), skill_names[i], "s%d" % i, skill_i == i, 15)
+	for i in 4:
+		_btn(o, Rect2(330 + i * 76, y + 45, 72, 28), skill_names[i], "s%d" % i, skill_i == i, 14)
 	_btn(o, Rect2(330, y + 80, 147, 40), "Aynı PC, 2 kişi", "local", false, 15)
 	_btn(o, Rect2(483, y + 80, 147, 40), "Arkadaşla oyna", "net_open", false, 15)
 	_btn(o, Rect2(330, y + 126, 147, 40), "Serbest antrenman", "practice", false, 15)
@@ -3171,7 +3242,7 @@ func _net_watch_data() -> Dictionary:
 	if mode != "net" or rules.current != my_seat:
 		return {}
 	if st == St.AIM or (st == St.BOT and bot_phase >= 1):
-		return {"q": net_seq, "a": aim_dir, "p": power if (dragging or st == St.BOT) else 0.0, "t": tip, "pl": false}
+		return {"q": net_seq, "a": aim_dir, "p": power if (dragging or st == St.BOT) else 0.0, "t": tip, "pl": false, "k": call_pocket}
 	if st == St.PLACE:
 		return {"q": net_seq, "a": aim_dir, "p": 0.0, "t": tip, "pl": true, "c": sim.pos[0]}
 	return {}
@@ -3184,6 +3255,7 @@ func _net_apply_watch(d: Dictionary) -> void:
 	remote_power = d["p"]
 	tip = d["t"]
 	remote_place = d["pl"]
+	call_pocket = int(d.get("k", -1))
 	if remote_place:
 		sim.pos[0] = d["c"]
 		_sync_ball(0)
@@ -3213,6 +3285,8 @@ func _net_apply_shot(d: Dictionary) -> void:
 	_sync_ball(0)
 	aim_dir = d["d"]
 	remote_place = false
+	shot_call = int(d.get("call", -1))
+	call_pocket = shot_call
 	_do_shot(d["d"], d["v"], d["sd"], d["vt"], d["pw"])
 
 
@@ -3544,6 +3618,9 @@ func _autoshot() -> void:
 		var ua := OS.get_cmdline_user_args()
 		if not (ua.has("--snooker") or ua.has("--game=snooker")):
 			game_id = "pool"   # kayıtlı tercih ne olursa olsun: argümansız selfplay 8 top
+		for a in ua:
+			if a.begins_with("--level="):   # test: bot zorluğu 0-3 (Pro=3); oyun içi iş parçacığı yolunu dener
+				skill_i = clampi(int(a.substr(8)), 0, 3)
 		_new_game("bot")
 		return
 	if path != "":
@@ -3635,6 +3712,27 @@ func _autoshot() -> void:
 			stats_show = true
 			rules.current = 0
 			st = St.AIM
+			_sync_all()
+		"call":   # 8 top: grup bitti, hedef yalnız 8; seçili cepte altın halka (--call=-1: seçimsiz, soluk halkalar)
+			_new_game("bot")
+			rules.current = 0
+			rules.is_break = false
+			(rules as EightBall).groups = [1, 2]
+			for b in range(1, 16):
+				sim.on_table[b] = b == 8 or b == 10 or b == 12
+			sim.pos[8] = Vector2(0.35, -0.12)
+			sim.pos[10] = Vector2(0.7, 0.3)
+			sim.pos[12] = Vector2(-0.3, 0.35)
+			sim.pos[0] = Vector2(-0.5, 0.05)
+			call_seat = 0
+			call_pocket = 3
+			for a in OS.get_cmdline_user_args():
+				if a.begins_with("--call="):
+					call_pocket = int(a.substr(7))
+			st = St.AIM
+			aim_dir = (sim.pos[8] - sim.pos[0]).normalized()
+			toast_t = 0.0
+			_update_aim()
 			_sync_all()
 		"aim":
 			_new_game("bot")

@@ -245,7 +245,12 @@ func rack(rng: RandomNumberGenerator) -> void:
 		on_table[i] = true
 		vel[i] = Vector2.ZERO
 		spin[i] = Vector3.ZERO
-		rot[i] = Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU))
+		# dizilişte top "çizgisi yukarı" konur (gerçekte de öyle dizilir): yalnız dikey eksende rastgele açı.
+		# Yerel z = dikey, yerel y = yatay → çizgili bant tepeden görünür. rng çağrı sayısı aynı (diziliş değişmesin).
+		var ya := rng.randf() * TAU
+		rng.randf()
+		rng.randf()
+		rot[i] = Basis(Vector3(0, 0, 1), ya)
 	pos[0] = Vector2(-HX * 0.5, 0.0)
 	# 15 yuva: tepe=1, ortada 8, arka köşelerde bir düz bir çizgili
 	var nums: Array[int] = []

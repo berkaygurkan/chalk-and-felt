@@ -3,7 +3,7 @@ extends GameRules
 ## 8 top kuralları (sadeleştirilmiş): açık masa, grup seçimi, fauller, 8 ile bitirme.
 ## Faul → rakibe "top elde" (beyaz istediği yere).
 
-var groups: Array[int] = [0, 0]   # 0 açık, 1 düz (1-7), 2 benekli (9-15)
+var groups: Array[int] = [0, 0]   # 0 açık, 1 düz (1-7), 2 çizgili (9-15)
 var left_before := -1
 
 
@@ -22,7 +22,7 @@ static func group_name(g: int) -> String:
 		1:
 			return "düz toplar"
 		2:
-			return "benekli toplar"
+			return "çizgili toplar"
 		3:
 			return "8 numara"
 	return "açık masa"

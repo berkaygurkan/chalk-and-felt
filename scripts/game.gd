@@ -17,7 +17,7 @@ const WOOD_W := 0.075
 const SPIN_C := Vector2(866, 23)
 const SPIN_R := 18.0
 const BALL_COLORS := [Color("f4f1e6"), Color("f2c200"), Color("1f5fd0"), Color("d8281e"), Color("b04cc8"),
-		Color("f07c12"), Color("19b5a5"), Color("f08fb0"), Color("161616")]
+		Color("f07c12"), Color("19b5a5"), Color("e2508a"), Color("161616")]
 ## Snooker topları (küçük boyda ayrışsın: kahve kırmızıdan sarıya kayık, yeşil çuhadan koyu) — tarif §6
 const SNK_COLORS := [Color("f4efe2"), Color("f2c40f"), Color("0d5a2a"), Color("7a4a22"), Color("1f4fbf"), Color("ff6f9f"),
 		Color("141414"), Color("b5121b")]
@@ -163,7 +163,7 @@ var card_time_turn := false     # bu sırada bekleme kartı çıktı mı
 var card := {}                  # gösterilen kart {key, title, line, prio}
 var card_t := 0.0               # kalan gösterim süresi
 var open_solids: Array[int] = []   # açık masada (grup atanmadan) giren düzler
-var open_spots: Array[int] = []    # ... ve benekliler
+var open_spots: Array[int] = []    # ... ve çizgililer
 var card_pend := {}             # bekleyen kart (+ "q": kuyruğa girdiği an)
 var card_clock := 0.0           # oyun zamanı (sn)
 var card_turn_t := 0.0          # sıranın başladığı an (card_clock)
@@ -1150,7 +1150,7 @@ func _after_result(res: Dictionary, shooter: int) -> void:
 			if not open_solids.is_empty():
 				kinds.append("%d düz" % open_solids.size())
 			if not open_spots.is_empty():
-				kinds.append("%d benekli" % open_spots.size())
+				kinds.append("%d çizgili" % open_spots.size())
 			open_msg = "Açılışta giren: %s — masa açık" % ", ".join(kinds)
 	elif not _snooker():
 		open_solids.clear()
@@ -2248,7 +2248,7 @@ func _draw_hud(o: Node2D) -> void:
 	_draw_spin_widget(o)
 
 
-## Açık masada giren toplar: "Giren:" + mini toplar (düzler solda, benekliler sağda). Çizdiyse true.
+## Açık masada giren toplar: "Giren:" + mini toplar (düzler solda, çizgililer sağda). Çizdiyse true.
 func _hud_open_pots(o: Node2D) -> bool:
 	if _snooker() or mode == "practice" or mode == "":
 		return false
@@ -2557,8 +2557,17 @@ func _mini_ball(o: Node2D, c: Vector2, n: int, r: float) -> void:
 	var col := _ball_col(n)
 	o.draw_circle(c + Vector2(0.8, 1.2), r, Color(0, 0, 0, 0.45))
 	if n > 8 and not _snooker():
-		o.draw_circle(c, r, col)
-		o.draw_circle(c, r * 0.5, Color("f4efe2"))
+		# çizgili: fildişi top + ortada yatay kalın renk bandı (masadaki 3B kuşağın tepeden görünüşü)
+		o.draw_circle(c, r, Color("f4efe2"))
+		var a := asin(0.55)
+		var pts := PackedVector2Array()
+		for k in 9:
+			var t := lerpf(-a, a, k / 8.0)
+			pts.append(c + Vector2(cos(t), sin(t)) * r)
+		for k in 9:
+			var t := lerpf(PI - a, PI + a, k / 8.0)
+			pts.append(c + Vector2(cos(t), sin(t)) * r)
+		o.draw_colored_polygon(pts, col)
 	else:
 		o.draw_circle(c, r, col)
 	o.draw_circle(c + Vector2(-r * 0.35, -r * 0.35), r * 0.3, Color(1, 1, 1, 0.45))
@@ -3648,7 +3657,7 @@ func _autoshot() -> void:
 			tip = Vector2(0.35, -0.4)
 			toast_t = 0.0
 			if "--pots" in OS.get_cmdline_user_args() and not _snooker():
-				_show_toast("Açılışta giren: 2 düz, 2 benekli — masa açık")
+				_show_toast("Açılışta giren: 2 düz, 2 çizgili — masa açık")
 			_update_aim()
 			_sync_all()
 		"netmenu", "netpanel":

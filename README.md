@@ -18,7 +18,7 @@ Real 3D balls, real cushion and spin physics, a window small enough to keep in t
 
 | | |
 |---|---|
-| **8-ball** | Open table, groups, fouls, ball in hand, win on the 8. Two easy-to-read groups: **solids** (plain color) and **spots** (color with ivory spots) — readable at any size, no squinting at numbers. |
+| **8-ball** | Open table, groups, fouls, ball in hand, win on the 8. Two easy-to-read groups: **solids** (plain color) and **stripes** (ivory ball with a bold color band) — no numbers to squint at. |
 | **Snooker** | 12 ft table with 6, 10 or 15 reds, the D, re-spotting, fouls and misses, free ball, frame clock. |
 | **Backgammon** | Classic rules, bot opponent, real dice and checker sounds. |
 | **Physics** | A deterministic, fixed-step simulation: sliding vs. rolling, side and top/back spin, cushions that take spin, rounded snooker jaws. Spin is shown exactly as the simulation computes it — balls never "turn to face you". |
@@ -83,4 +83,4 @@ There is **no license** yet, which means all rights are reserved: you can read t
 - **İndir:** [Releases](../../releases/latest) → `ChalkAndFelt-Windows.zip` → zip'i aç → `ChalkAndFelt.exe`. Windows uyarı verirse **Ek bilgi → Yine de çalıştır**.
 - **Arkadaşla:** biriniz **Menü → Arkadaşla oyna → Masa kur (kodla)** der, ekranda çıkan kodu arkadaşına söyler. Arkadaşın kodu kutuya yazıp **Katıl**'a basar. Port açmak, VPN ya da Steam gerekmez. İkiniz de aynı sürümü kullanmalısınız.
 - **Vuruş:** fareyle nişan al, tuşu basılı tut, geri çek, bırak. Sağ üstteki küçük top: falso. Tekerlek: yakınlaş.
-- **8 top grupları:** **düz** (tek renk) ve **benekli** (renk üstünde fildişi benekler). Numara yok; toplar küçük pencerede de rahat ayırt edilir.
+- **8 top grupları:** **düz** (tek renk) ve **çizgili** (beyaz top üstünde kalın renk bandı). Numara yok; toplar küçük pencerede de rahat ayırt edilir.

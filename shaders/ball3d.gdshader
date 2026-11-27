@@ -1,10 +1,10 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 // Gerçek 3B bilardo topu: desen topun kendi koordinatında (top dönünce desen de döner), fenolik reçine cilası.
-// Numara yok: 1-7 düz, 9-15 benekli (6 eksende fildişi yama), 8 siyah. Desen kenarları fwidth ile yumuşar.
+// Numara yok: 1-7 düz, 9-15 çizgili (kalın kuşak), 8 siyah. Desen kenarları fwidth ile yumuşar.
 
 uniform vec3 base_col : source_color = vec3(1.0);
-uniform int kind = 0;          // 0 beyaz, 1 düz, 2 benekli, 3 siyah 8, 4 snooker (düz renk, yazısız)
+uniform int kind = 0;          // 0 beyaz, 1 düz, 2 çizgili, 3 siyah 8, 4 snooker (düz renk, yazısız)
 
 varying vec3 lpos;
 
@@ -27,20 +27,22 @@ void fragment() {
 	} else if (kind == 4) {
 		col = base_col;
 	} else if (kind == 1) {
-		// düz: ±z kutbunda koyu ton lekesi (~20 derece), dönüş izlensin
-		float w = max(0.004, 1.5 * fwidth(az));
-		float spot = smoothstep(0.94 - w, 0.94 + w, az);
+		// düz: ±y kutbunda (dizilişte tepe) koyu ton lekesi (~20 derece), dönüş izlensin
+		float w = max(0.004, 1.5 * fwidth(abs(l.y)));
+		float spot = smoothstep(0.94 - w, 0.94 + w, abs(l.y));
 		col = mix(base_col, base_col * 0.72, spot);
 	} else if (kind == 2) {
-		// benekli: renkli zemin, 6 küp ekseninde fildişi yuvarlak yama
-		float m = max(max(abs(l.x), abs(l.y)), az);
-		float w = max(0.03, 1.5 * fwidth(m));
-		float cap = smoothstep(0.885 - w, 0.885 + w, m);
+		// çizgili: fildişi top, ortada renkli kuşak (tepeden topun ~%55i), uçlarda fildişi kapak.
+		// Yandan: kalın bant; tepeden kutup görünse bile çevrede renkli halka kalır (beyazla karışmaz).
+		// Kapak ekseni yerel x (yatay; dönüşsüz topta yerel y = dünya dikeyi): dizilişte bant tepeden düz görünür.
+		float ay = abs(l.x);
+		float w = max(0.004, 1.5 * fwidth(ay));
+		float cap = smoothstep(0.55 - w, 0.55 + w, ay);
 		col = mix(base_col, ivory, cap);
 	} else if (kind == 3) {
 		col = vec3(0.086, 0.086, 0.086);
-		float w = max(0.004, 1.5 * fwidth(az));
-		float spot = smoothstep(0.94 - w, 0.94 + w, az);
+		float w = max(0.004, 1.5 * fwidth(abs(l.y)));
+		float spot = smoothstep(0.94 - w, 0.94 + w, abs(l.y));
 		col = mix(col, vec3(0.227, 0.227, 0.227), spot);
 	}
 	ALBEDO = col;

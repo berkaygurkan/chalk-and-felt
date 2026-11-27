@@ -1,0 +1,26 @@
+# Godot
+.godot/
+*.tmp
+*.TMP
+
+# Builds go to GitHub Releases, not the repo
+build/
+
+# QA screenshots, backups, previews
+qa/
+_yedek_*/
+art_src/**/_*.png
+art_src/_*.png
+art_src/**/__pycache__/
+*.blend1
+
+# Relay server (Cloudflare Worker) local state
+relay/node_modules/
+relay/.wrangler/
+
+# Internal working notes (Turkish, dev process)
+CLAUDE.md
+DURUM.md
+DEVIR_NOTU.md
+QA_RAPOR_*.md
+TASARIMCI/

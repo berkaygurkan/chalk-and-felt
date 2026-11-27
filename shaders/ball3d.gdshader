@@ -34,9 +34,11 @@ vec3 pattern(vec3 l, float aa) {
 	if (kind == 2) {
 		c = mix(base_col, IVORY, smoothstep(0.55 - aa, 0.55 + aa, abs(l.x)));
 	} else if (kind == 3) {
-		c = vec3(0.07);
+		c = vec3(0.025);
 	}
 	if (kind == 1 || kind == 2 || kind == 3) {
+		// hızlı dönüşte daire solar: bulanık ortalamada topun rengini griye/kahveye çekmesin (yavaşlayınca geri gelir)
+		disc *= 1.0 - smoothstep(0.35, 1.0, blur_ang);
 		return mix(c, IVORY, disc);
 	}
 	return base_col;

@@ -550,7 +550,7 @@ func sync_ball(i: int, sim: PoolSim) -> void:
 		# hareket bulanıklığı: bu karedeki dönüş (açısal hız × kare süresi), topun yerel ekseninde
 		var ww: Vector3 = _m * sim.spin[i]
 		var wl := ww.length()
-		var ang := minf(wl * clampf(get_process_delta_time(), 1.0 / 240.0, 1.0 / 20.0), TAU)
+		var ang := minf(0.5 * wl * clampf(get_process_delta_time(), 1.0 / 240.0, 1.0 / 20.0), 2.4)   # 180° obtüratör (film gibi): karedeki dönüşün yarısı
 		var m := b.material_override as ShaderMaterial
 		if ang >= 0.08:
 			m.set_shader_parameter("blur_axis", (rw.transposed() * (ww / wl)).normalized())

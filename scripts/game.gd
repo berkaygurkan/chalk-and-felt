@@ -39,6 +39,8 @@ var match_wins := [0, 0]
 var match_over := true          # true: sonraki _new_game yeni maç başlatır
 const MATCH_NAMES := ["Tek", "3'te 2", "5'te 3", "7'de 4"]
 var auto_zoom := true           # snooker: sıra insana gelince nişan yakınlaştırması
+var guide_lvl := 0              # kılavuz ayarı: 0 Tam, 1 Kısa (yalnız hayalet top), 2 Kapalı (yalnız ıstaka)
+const GUIDE_NAMES := ["Tam", "Kısa", "Kapalı"]
 var aim_framed := false         # kamera nişan için otomatik çerçevelendi (tekerlekle elle yakınlaşınca kapanır)
 var table_id := ""
 
@@ -361,6 +363,7 @@ func _load_prefs() -> void:
 		auto_zoom = cf.get_value("oyun", "nisan_yakin", true)
 		match_n = clampi(int(cf.get_value("oyun", "mac", 1)), 1, 4)
 		seffaf = cf.get_value("pencere", "seffaf_kenar", true)
+		guide_lvl = clampi(int(cf.get_value("oyun", "kilavuz", 0)), 0, 2)
 
 
 func _save_prefs() -> void:
@@ -370,6 +373,7 @@ func _save_prefs() -> void:
 	cf.set_value("oyun", "nisan_yakin", auto_zoom)
 	cf.set_value("oyun", "mac", match_n)
 	cf.set_value("pencere", "seffaf_kenar", seffaf)
+	cf.set_value("oyun", "kilavuz", guide_lvl)
 	cf.save("user://ayarlar.cfg")
 
 
@@ -1842,6 +1846,9 @@ func _button(id: String) -> void:
 			seffaf = not seffaf
 			_save_prefs()
 			_apply_seffaf()
+		"guide":
+			guide_lvl = (guide_lvl + 1) % 3
+			_save_prefs()
 		"r6", "r10", "r15":
 			reds_n = int(id.substr(1))
 			_save_prefs()
@@ -2114,7 +2121,7 @@ func _draw_on_rings(o: Node2D) -> void:
 
 
 func _draw_guide(o: Node2D) -> void:
-	if aim_info.is_empty():
+	if aim_info.is_empty() or guide_lvl == 2:   # Kapalı: yalnız ıstaka
 		return
 	var c := w2s(sim.pos[0])
 	var gp := w2s(aim_info["ghost"])
@@ -2132,6 +2139,10 @@ func _draw_guide(o: Node2D) -> void:
 		var legal := mode == "practice" or rules.targets(sim).has(hit)
 		# hedef topun yolu: ince kesikli çizgi, banda / ilk topa kadar (kullanıcı: kalın ok gereksiz)
 		var col := Color(1, 1, 1, 0.75 + 0.2 * cut) if legal else Color(1, 0.35, 0.3, 0.85)
+		if guide_lvl == 1:   # Kısa: hayalet top + kural dışı uyarısı; topların gideceği yol yok
+			if not legal:
+				o.draw_arc(ob, rp + 3.0, 0, TAU, 32, Color(1, 0.3, 0.25, 0.9), 2.0, true)
+			return
 		var od: Vector2 = aim_info["obj_dir"]
 		# v0.9c: kısa şerit (kullanıcı: deliğe kadar gösterince çok kolay oluyor) → en çok ~4 top boyu
 		var pd := minf(_path_dist(sim.pos[hit], od, hit), R * 8.0)
@@ -2782,7 +2793,8 @@ func _draw_menu(o: Node2D) -> void:
 	o.draw_string(font, Vector2(r.position.x, hy + 32), "Istakayı tutup sürükle: nişanı çevir", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
 	var h2 := "Tekerlek: yakınlaş · Shift: ince nişan · Y: oto yakınlaşma" if snk else "Tekerlek: yakınlaş · Shift: ince nişan · Kenarlar: boyut"
 	o.draw_string(font, Vector2(r.position.x, hy + 16), h2, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
-	_btn(o, Rect2(330, hy + 42, 300, 26), "Şeffaf kenar: " + ("açık" if seffaf else "kapalı"), "seffaf", seffaf, 14)
+	_btn(o, Rect2(330, hy + 42, 147, 26), "Kılavuz: " + GUIDE_NAMES[guide_lvl], "guide", guide_lvl == 0, 13)
+	_btn(o, Rect2(483, hy + 42, 147, 26), "Şeffaf kenar: " + ("açık" if seffaf else "kapalı"), "seffaf", seffaf, 13)
 
 
 ## Menüde oyun türü kartı: küçük masa çizimi + ad

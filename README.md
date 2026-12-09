@@ -38,6 +38,13 @@ Real 3D balls, real cushion and spin physics, a window small enough to keep in t
 - **Spin:** use the little ball in the top-right corner (FALSO) to set where the cue hits the cue ball.
 - **Shift:** fine aim. **Mouse wheel:** zoom. **Esc:** menu.
 
+### Practice, Power and customization
+
+- In free practice, **U** restores the position before your last shot, including aim and spin. **R** racks the table again.
+- In 8-ball or snooker, choose **Power** and a **5 / 10 / 15 second** shot clock. This is an optional timed variant. Ball placement counts toward the clock; an expired clock is a foul. In online play, the host sets and enforces the clock, and both players need a Power-capable version. Classic matches remain compatible with v0.13.4.
+- Set your display name (and the second player's name for same-device play) in **Oyuncu adları**. Online names take effect on the next connection.
+- Select a cue in the menu or press **C** while aiming. Maple, carbon and pearl finishes are local cosmetics; they do not change shot physics.
+
 ## Play with a friend
 
 1. Both of you download the same version from [Releases](../../releases/latest) and unzip it.

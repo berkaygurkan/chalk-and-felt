@@ -2,7 +2,7 @@
 
 # Chalk & Felt
 
-**A small-window table games parlor: 8-ball pool, snooker and backgammon. Play against a bot, or with a friend over the internet using a 4-letter table code.**
+**A small-window table games parlor: 8-ball pool, snooker, backgammon and chess. Play against a bot, or with a friend over the internet using a 4-letter table code.**
 
 Real 3D balls, real cushion and spin physics, a window small enough to keep in the corner of your screen while you work.
 
@@ -84,3 +84,17 @@ There is **no license** yet, which means all rights are reserved: you can read t
 - **Arkadaşla:** biriniz **Menü → Arkadaşla oyna → Masa kur (kodla)** der, ekranda çıkan kodu arkadaşına söyler. Arkadaşın kodu kutuya yazıp **Katıl**'a basar. Port açmak, VPN ya da Steam gerekmez. İkiniz de aynı sürümü kullanmalısınız.
 - **Vuruş:** fareyle nişan al, tuşu basılı tut, geri çek, bırak. Sağ üstteki küçük top: falso. Tekerlek: yakınlaş.
 - **8 top:** gerçek top renkleri, düz ve çizgili; siyahı atarken cebi seç (cebe tıkla). Bot: Kolay, Orta, Zor, **Pro**.
+
+
+### Chess
+
+Choose **Satranç** next to **Tavla**. Play against Easy, Medium or Hard CPU
+locally, share the board on the same computer, or use a six-character **CH**
+room code to play a friend. The clock is 3, 5 or 10 minutes per side without
+increment. In an online game, the host plays White and validates moves and both
+clocks. Both players need a chess-capable version; rooms use the existing relay.
+
+The CPU uses a bounded local search and needs no network or external engine.
+For checks, run `godot --headless --path . --script res://tools/test_chess.gd`
+and `godot --headless --path . --script res://tools/test_chess_bot.gd`.
+Set `CF_RELAY` to a local relay WebSocket URL to include the two-peer tests.

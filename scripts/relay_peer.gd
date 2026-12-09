@@ -10,6 +10,7 @@ const PING_SEC := 20.0
 const CONNECT_SEC := 10.0
 
 var ws := WebSocketPeer.new()
+var generated_prefix := ""
 var base_url := ""
 var code := ""
 var host := false
@@ -49,7 +50,7 @@ func start(url: String, room: String, as_host: bool) -> int:
 	host = as_host
 	code = room.strip_edges().to_upper()
 	if code == "":
-		code = new_code()
+		code = generated_prefix + new_code()
 	status = CONNECTION_CONNECTED if host else CONNECTION_CONNECTING
 	return _open()
 
@@ -86,7 +87,7 @@ func _control(t: String) -> void:
 			var why := str(d.get("why", ""))
 			if why == "taken" and host and tries < 5:   # bu kod kullanımda: yeni kodla tekrar dene
 				tries += 1
-				code = new_code()
+				code = generated_prefix + new_code()
 				ws.close()
 				_open()
 				return

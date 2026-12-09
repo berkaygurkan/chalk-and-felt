@@ -1838,6 +1838,10 @@ func _button(id: String) -> void:
 		"g_pool", "g_snooker":
 			game_id = id.substr(2)
 			_save_prefs()
+		"g_chess":
+			if net.mode == "":
+				_go_board_game("res://scenes/chess.tscn")
+				return
 		"g_tavla":
 			if net.mode == "":
 				_go_tavla()
@@ -2787,7 +2791,8 @@ func _draw_menu(o: Node2D) -> void:
 	_btn(o, Rect2(330, y + 80, 147, 40), "Aynı PC, 2 kişi", "local", false, 15)
 	_btn(o, Rect2(483, y + 80, 147, 40), "Arkadaşla oyna", "net_open", false, 15)
 	_btn(o, Rect2(330, y + 126, 147, 40), "Serbest antrenman", "practice", false, 15)
-	_btn(o, Rect2(483, y + 126, 147, 40), "Tavla", "g_tavla", false, 16)
+	_btn(o, Rect2(483, y + 126, 71, 40), "Tavla", "g_tavla", false, 15)
+	_btn(o, Rect2(560, y + 126, 70, 40), "Satranç", "g_chess", false, 15)
 	var hy := y + 186
 	o.draw_string(font, Vector2(r.position.x, hy), "Sol ya da sağ tuşu basılı tut, geri çek, bırak: vuruş", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
 	o.draw_string(font, Vector2(r.position.x, hy + 32), "Istakayı tutup sürükle: nişanı çevir", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
@@ -3612,6 +3617,9 @@ func _fake_stats() -> void:
 
 
 func _autoshot() -> void:
+	if OS.get_cmdline_user_args().has("--game=chess"):
+		_go_board_game.call_deferred("res://scenes/chess.tscn")
+		return
 	if OS.get_cmdline_user_args().has("--game=tavla"):
 		_go_tavla.call_deferred()   # tavla ayrı sahne (scenes/tavla.tscn); --shot/--selfplay onu okur
 		return
@@ -4096,13 +4104,17 @@ func _region_preview(img: Image) -> Image:
 
 ## Tavla sahnesine geç. Şeffaf kenar tavlada yok: pencere iç alana döner (ayar kaydedilmez; bilardoya dönünce yeniden uygulanır).
 func _go_tavla() -> void:
+	_go_board_game("res://scenes/tavla.tscn")
+
+
+func _go_board_game(path: String) -> void:
 	if bot_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(bot_task)
 		bot_task = -1
 	if seffaf:
 		seffaf = false
 		_apply_seffaf()
-	get_tree().change_scene_to_file("res://scenes/tavla.tscn")
+	get_tree().change_scene_to_file(path)
 
 
 func _apply_seffaf() -> void:

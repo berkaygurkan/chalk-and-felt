@@ -69,7 +69,7 @@ func in_zone(sim: PoolSim, p: Vector2, zone: int) -> bool:
 	if absf(p.x) > sim.HX - sim.R or absf(p.y) > sim.HY - sim.R:
 		return false
 	if zone == Zone.KITCHEN:
-		return p.x <= -sim.HX * 0.5
+		return p.x <= -sim.HX * 0.5 + 1e-6  # Vector2 yuvarlaması: mutfak çizgisi de yasal
 	return true
 
 

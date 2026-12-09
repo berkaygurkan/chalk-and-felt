@@ -16,7 +16,13 @@ var cam: Camera3D
 var balls: Array[MeshInstance3D] = []
 var drop_tw: Array = []
 var blur_on: Array[bool] = []   # topa hareket bulanıklığı uygulanıyor mu
+const CueStyles := preload("res://scripts/cue_styles.gd")
 var cue: Node3D
+var cue_style := CueStyles.DEFAULT
+var _cue_parts: Array[MeshInstance3D] = []
+var _cue_original: Array = []
+var _cue_finish_cache := {}
+var _cue_weave: Texture2D
 var cue_len := 1.47
 var hud_frac := 46.0 / 540.0      # ekranın üstündeki arayüz şeridi (kamera masayı altına ortalar)
 var _m := Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))   # sim ekseni → dünya ekseni
@@ -523,6 +529,7 @@ func _make_cue() -> void:
 		cy.bottom_radius = 0.015
 		cy.height = cue_len
 		m.mesh = cy
+		m.name = "Shaft"
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color("d9b981")
 		mat.roughness = 0.4
@@ -532,6 +539,52 @@ func _make_cue() -> void:
 		cue.add_child(m)
 	cue.visible = false
 	add_child(cue)
+	for child in cue.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		if CueStyles.PARTS.has(String(part.name)):
+			_cue_parts.append(part)
+			_cue_original.append(part.material_override)
+
+
+## Malzemeler yalnız bu istaka örneğinde değiştirilir; özgün GLB ve diğer oyuncu objeleri korunur.
+func set_cue_style(value: String) -> void:
+	var next := CueStyles.normalize(value)
+	if next == cue_style:
+		return
+	cue_style = next
+	for i in _cue_parts.size():
+		var part := _cue_parts[i]
+		if next == CueStyles.DEFAULT:
+			part.material_override = _cue_original[i]
+		else:
+			var slot: String = CueStyles.PARTS[String(part.name)]
+			var key := next + ":" + slot
+			if not _cue_finish_cache.has(key):
+				_cue_finish_cache[key] = _cue_finish(next, slot)
+			part.material_override = _cue_finish_cache[key]
+
+
+func _cue_finish(id: String, slot: String) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = CueStyles.PALETTES[id][slot]
+	mat.roughness = 0.36 if id == "carbon" else 0.25
+	if slot in ["ring", "joint", "inlay"]:
+		mat.metallic = 0.64
+		mat.roughness = 0.24
+	elif slot == "wrap":
+		mat.roughness = 0.85
+	if id == "carbon" and slot in ["shaft", "butt", "wrap"]:
+		if _cue_weave == null:
+			var img := Image.create(32, 32, false, Image.FORMAT_RGB8)
+			for y in 32:
+				for x in 32:
+					var v := 0.86 if ((x / 2 + y / 2) % 4 < 2) else 1.0
+					img.set_pixel(x, y, Color(v, v, v))
+			img.generate_mipmaps()
+			_cue_weave = ImageTexture.create_from_image(img)
+		mat.albedo_texture = _cue_weave
+		mat.uv1_scale = Vector3(7, 2, 1)
+	return mat
 
 
 # ---------------------------------------------------------------- eşzamanlama

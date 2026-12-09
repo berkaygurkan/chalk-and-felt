@@ -98,6 +98,18 @@ func end_shot(seat: int, balls: int, foul: bool, penalty: int, points: int, cont
 		_end_visit(seat)
 
 
+## Power: saat faulü ziyareti bitirir ama fiziksel vuruş/pot/güvenlik denemesi değildir.
+func time_foul(seat: int, penalty: int) -> void:
+	if seat != _last_shooter:
+		_end_visit(_last_shooter)
+		f[seat]["visits"] += 1
+	f[seat]["fouls"] += 1
+	f[seat]["foul_pts"] += penalty
+	_pend_safe = -1
+	_p_seat = -1
+	_end_visit(seat)
+
+
 func set_scores(a: int, b: int) -> void:
 	f[0]["pts"] = a
 	f[1]["pts"] = b

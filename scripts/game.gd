@@ -30,6 +30,15 @@ var skill_names := ["Kolay", "Orta", "Zor", "Pro"]
 var skill_vals := [0.25, 0.9, 0.9, 0.9]   # Orta = eski Zor; Zor/Pro farkını bot.level yapar
 var skill_i := 1
 var players := ["Sen", "Bot"]
+var profile_name := ""
+var local_second_name := ""
+var profile_open := false
+var profile_first_edit: LineEdit
+var profile_second_edit: LineEdit
+var profile_config_path := "user://oyuncular.cfg"
+var prefs_config_path := "user://ayarlar.cfg"
+var records_config_path := "user://rekor.cfg"
+var test_config_paths: Array[String] = []
 var breaker := 0
 var game_id := "pool"          # pool | snooker
 var reds_n := 15
@@ -39,6 +48,21 @@ var match_wins := [0, 0]
 var match_over := true          # true: sonraki _new_game yeni maç başlatır
 const MATCH_NAMES := ["Tek", "3'te 2", "5'te 3", "7'de 4"]
 var auto_zoom := true           # snooker: sıra insana gelince nişan yakınlaştırması
+const PowerShotClock := preload("res://scripts/power_shot_clock.gd")
+var power_pref := false             # Güncel menü tercihi; masadaki maçı değiştirmez.
+var power_seconds_pref := PowerShotClock.DEFAULT_SECONDS
+var power_seconds := 0              # Bu maça sabitlenir. 0 = klasik, antrenman veya çevrimiçi.
+var shot_clock := PowerShotClock.new()
+var power_last_digit := -1
+var power_place_anchor := Vector2.ZERO
+var power_retired_tasks: Array[int] = []
+var power_bot_wait: Array[bool] = []
+var power_epoch := 0
+var power_turn := 0
+var power_closed_turn := 0
+var power_ready := false  # Misafir, ev sahibinin yeni sıra paketini bekler.
+var power_waiting_shot := false
+var power_guest_end_us := -1  # Yalnız gösterim; ağdaki faul kararını ev sahibi verir.
 var guide_lvl := 0              # kılavuz ayarı: 0 Tam, 1 Kısa (yalnız hayalet top), 2 Kapalı (yalnız ıstaka)
 const GUIDE_NAMES := ["Tam", "Kısa", "Kapalı"]
 var aim_framed := false         # kamera nişan için otomatik çerçevelendi (tekerlekle elle yakınlaşınca kapanır)
@@ -56,6 +80,8 @@ var overlay: Node2D
 var cloth_tex: GradientTexture2D
 var shadow_tex: GradientTexture2D
 var table_tex: Texture2D
+const CueStyles := preload("res://scripts/cue_styles.gd")
+var cue_style := CueStyles.DEFAULT
 var cue_tex: Texture2D
 var digits_tex: Texture2D
 var font: Font
@@ -99,6 +125,7 @@ var call_pocket := -1               # bu ziyaretin siyah cebi seçimi (görsel +
 var call_seat := -1
 var shot_dir := Vector2.ZERO        # snooker: itme (değen top) kontrolü için vuruş yönü
 var shot_snap := {}                 # vuruş öncesi masa (miss: "toplar geri")
+var practice_checkpoint: Dictionary = {}  # çevrimdışı antrenmanda tekrar edilecek konum
 var foul_pend := {}                 # snooker faulü sonrası bekleyen seçim: {offender, options, zone, miss, free_ball}
 var sim_acc := 0.0
 
@@ -121,6 +148,7 @@ var snd_i := 0
 var snd_budget := 0
 var on_top := false
 var menu_from := -1
+var menu_game_from := ""  # menüde yeni oyun seçimi sürmekte olan masayı değiştirmez
 var autoplay := false           # test: iki taraf da bot (tools/selfplay)
 var auto_games := 0
 var auto_shots := 0
@@ -221,6 +249,7 @@ func _ready() -> void:
 	add_child(view)
 	view.setup(digits_tex)
 	_load_prefs()
+	_load_player_names()
 	if game_id == "snooker":
 		rules = Snooker.new(reds_n)
 	_set_table(rules.table_id())
@@ -250,8 +279,95 @@ func _ready() -> void:
 	ip_edit.select_all_on_focus = true   # tıklayınca eski IP seçili: yazınca yerine geçer
 	ip_edit.add_theme_font_size_override("font_size", 14)
 	overlay.add_child(ip_edit)
+	_build_player_form()
 	_autoshot()
 	_net_args()
+
+
+func _build_player_form() -> void:
+	profile_first_edit = _make_name_edit(Vector2(303, 207), "Adın (boş: varsayılan)")
+	profile_second_edit = _make_name_edit(Vector2(303, 286), "Oyuncu 2")
+
+
+func _make_name_edit(at: Vector2, hint: String) -> LineEdit:
+	var input := LineEdit.new()
+	input.position = at
+	input.size = Vector2(354, 36)
+	input.placeholder_text = hint
+	input.max_length = 14
+	input.select_all_on_focus = true
+	input.add_theme_font_size_override("font_size", 16)
+	input.text_submitted.connect(func(_value: String) -> void: _close_player_form(true))
+	input.hide()
+	overlay.add_child(input)
+	return input
+
+
+## Test sahnesi root'a eklenmeden çağrılır: gerçek adlar, ayarlar ve rekorlar değişmez.
+func _use_test_configs() -> void:
+	var prefix := "user://.chalk-test-%d-%d-" % [OS.get_process_id(), get_instance_id()]
+	profile_config_path = prefix + "oyuncular.cfg"
+	prefs_config_path = prefix + "ayarlar.cfg"
+	records_config_path = prefix + "rekor.cfg"
+	test_config_paths.assign([profile_config_path, prefs_config_path, records_config_path])
+
+
+func _load_player_names() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(profile_config_path) == OK:
+		profile_name = NetLink.clean_name(str(cf.get_value("oyuncular", "ad", "")))
+		local_second_name = NetLink.clean_name(str(cf.get_value("oyuncular", "ikinci_ad", "")))
+
+
+func _open_player_form() -> void:
+	if st != St.MENU or net.mode != "":
+		return
+	profile_open = true
+	profile_first_edit.text = profile_name
+	profile_second_edit.text = local_second_name
+	profile_first_edit.show()
+	profile_second_edit.show()
+	ip_edit.hide()
+	profile_first_edit.grab_focus()
+	overlay.queue_redraw()
+
+
+func _close_player_form(save: bool) -> void:
+	if not profile_open:
+		return
+	if save:
+		profile_name = NetLink.clean_name(profile_first_edit.text)
+		local_second_name = NetLink.clean_name(profile_second_edit.text)
+		var cf := ConfigFile.new()
+		cf.set_value("oyuncular", "ad", profile_name)
+		cf.set_value("oyuncular", "ikinci_ad", local_second_name)
+		cf.save(profile_config_path)
+		if mode == "bot":
+			players[0] = profile_name if profile_name != "" else "Sen"
+		elif mode == "local":
+			players = _local_player_names()
+	profile_open = false
+	profile_first_edit.release_focus()
+	profile_second_edit.release_focus()
+	profile_first_edit.hide()
+	profile_second_edit.hide()
+	overlay.queue_redraw()
+
+
+func _local_player_names() -> Array:
+	return [profile_name if profile_name != "" else "Oyuncu 1",
+		local_second_name if local_second_name != "" else "Oyuncu 2"]
+
+
+func _draw_player_form(o: Node2D) -> void:
+	o.draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.03, 0.02, 0.01, 0.74))
+	_panel(o, Rect2(271, 105, 418, 322), Color("241911"), 16)
+	o.draw_string(font_b, Vector2(303, 150), "Oyuncu adları", HORIZONTAL_ALIGNMENT_LEFT, -1, 25, GOLD)
+	o.draw_string(font_b, Vector2(303, 195), "Sen · çevrimdışı ve çevrimiçi", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, CREAM)
+	o.draw_string(font_b, Vector2(303, 274), "İkinci oyuncu · aynı bilgisayarda", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, CREAM)
+	o.draw_string(font, Vector2(303, 346), "En fazla 14 karakter. Çevrimiçinde yeni masada görünür.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(CREAM, 0.62))
+	_btn(o, Rect2(303, 367, 104, 38), "İptal", "profile_cancel", false, 15)
+	_btn(o, Rect2(525, 367, 132, 38), "Kaydet", "profile_save", false, 15, true)
 
 
 func _sys_font(weight: int) -> Font:
@@ -352,18 +468,21 @@ func _set_table(id: String) -> void:
 
 func _load_prefs() -> void:
 	# İsim değişti (Bilardo Salonu → Chalk & Felt, user:// artık %APPDATA%/ChalkAndFelt): eski ayarlar bir kez taşınır
-	if not FileAccess.file_exists("user://ayarlar.cfg"):
+	if test_config_paths.is_empty() and not FileAccess.file_exists(prefs_config_path):
 		var old := OS.get_environment("APPDATA").path_join("Godot/app_userdata/Bilardo Salonu/ayarlar.cfg")
 		if OS.get_environment("APPDATA") != "" and FileAccess.file_exists(old):
-			DirAccess.copy_absolute(old, ProjectSettings.globalize_path("user://ayarlar.cfg"))
+			DirAccess.copy_absolute(old, ProjectSettings.globalize_path(prefs_config_path))
 	var cf := ConfigFile.new()
-	if cf.load("user://ayarlar.cfg") == OK:
+	if cf.load(prefs_config_path) == OK:
 		game_id = cf.get_value("oyun", "tur", "pool")
 		reds_n = cf.get_value("oyun", "kirmizi", 15)
 		auto_zoom = cf.get_value("oyun", "nisan_yakin", true)
 		match_n = clampi(int(cf.get_value("oyun", "mac", 1)), 1, 4)
 		seffaf = cf.get_value("pencere", "seffaf_kenar", true)
 		guide_lvl = clampi(int(cf.get_value("oyun", "kilavuz", 0)), 0, 2)
+		cue_style = CueStyles.normalize(cf.get_value("gorunum", "istaka_tipi", CueStyles.DEFAULT))
+		power_pref = bool(cf.get_value("oyun", "power_modu", false))
+		power_seconds_pref = PowerShotClock.valid_seconds(int(cf.get_value("oyun", "power_saniye", 10)))
 
 
 func _save_prefs() -> void:
@@ -374,7 +493,10 @@ func _save_prefs() -> void:
 	cf.set_value("oyun", "mac", match_n)
 	cf.set_value("pencere", "seffaf_kenar", seffaf)
 	cf.set_value("oyun", "kilavuz", guide_lvl)
-	cf.save("user://ayarlar.cfg")
+	cf.set_value("gorunum", "istaka_tipi", cue_style)
+	cf.set_value("oyun", "power_modu", power_pref)
+	cf.set_value("oyun", "power_saniye", power_seconds_pref)
+	cf.save(prefs_config_path)
 
 
 ## Masadaki oyun snooker mı (menüdeki seçim game_id'dir; yeni oyun açılınca masaya geçer)
@@ -465,6 +587,24 @@ func _new_game(m: String, start: Dictionary = {}) -> void:
 		WorkerThreadPool.wait_for_task_completion(bot_task)
 		bot_task = -1
 	bot_out = {}
+	if m == "net":
+		if start.is_empty():
+			if match_over or mode != m:
+				power_seconds = PowerShotClock.valid_seconds(power_seconds_pref) if power_pref and net.peer_power else 0
+			power_epoch = maxi(power_epoch + 1, Time.get_ticks_usec()) if power_seconds > 0 else 0
+		else:
+			var incoming_seconds: int = int(start.get("power", 0))
+			power_seconds = incoming_seconds if incoming_seconds in PowerShotClock.OPTIONS else 0
+			power_epoch = int(start.get("pe", 0)) if power_seconds > 0 else 0
+		power_turn = 0
+		power_closed_turn = 0
+		power_ready = false
+		power_waiting_shot = false
+		power_guest_end_us = -1
+	elif m not in ["bot", "local"]:
+		power_seconds = 0
+	elif match_over or mode != m:
+		power_seconds = PowerShotClock.valid_seconds(power_seconds_pref) if power_pref else 0
 	mode = m
 	net_pop = false
 	net_panel = false
@@ -478,11 +618,11 @@ func _new_game(m: String, start: Dictionary = {}) -> void:
 	open_solids.clear()
 	open_spots.clear()
 	if m == "bot":
-		players = ["Sen", "Bot (%s)" % skill_names[skill_i]]
+		players = [profile_name if profile_name != "" else "Sen", "Bot (%s)" % skill_names[skill_i]]
 		bot.skill = skill_vals[skill_i]
 		bot.set("level", skill_i)   # 0-3 (PoolBot.level; bot.gd güncellenene dek set ile)
 	elif m == "local":
-		players = ["Oyuncu 1", "Oyuncu 2"]
+		players = _local_player_names()
 	elif m == "net":
 		my_seat = 0 if net.mode == "host" else 1
 		net_seq = 0
@@ -493,7 +633,7 @@ func _new_game(m: String, start: Dictionary = {}) -> void:
 		if start.is_empty():
 			players = [net.my_name(), net.peer_name if net.peer_name != "" else "Arkadaş"]
 		else:
-			players = [str(start["players"][0]), str(start["players"][1])]
+			players = [NetLink.clean_name(str(start["players"][0])), NetLink.clean_name(str(start["players"][1]))]
 			game_id = start["game"]
 			reds_n = int(start["reds"])
 			match_n = int(start.get("mn", 1))
@@ -515,12 +655,16 @@ func _new_game(m: String, start: Dictionary = {}) -> void:
 	if not start.is_empty():
 		_net_set_state(start)
 	elif m == "net":
-		net.send_start(_net_state({"game": game_id, "reds": reds_n, "players": players, "mn": match_n, "mw": match_wins}))
+		var info := {"game": game_id, "reds": reds_n, "players": players, "mn": match_n, "mw": match_wins}
+		if _net_power():
+			info.merge({"power": power_seconds, "pe": power_epoch})
+		net.send_start(_net_state(info))
 		print("NET_START host game=%s reds=%d breaker=%d" % [game_id, reds_n, rules.current])
 	tip = Vector2.ZERO
 	winner_text = ""
 	stat_shots = [0, 0]
 	stat_pots = [0, 0]
+	practice_checkpoint.clear()
 	_sync_all()
 	if view != null:
 		view.reset_zoom()
@@ -543,6 +687,14 @@ func _human_turn() -> bool:
 
 ## zone: GameRules.Zone — NONE ise beyaz olduğu yerden oynanır, değilse top elde (bölge içine yerleştirilir)
 func _start_turn(zone: int, is_break: bool = false) -> void:
+	shot_clock.reset(power_seconds)
+	power_last_digit = -1
+	if _net_power():
+		power_waiting_shot = false
+		power_ready = false
+		power_guest_end_us = -1
+		if my_seat == 0:
+			power_turn += 1
 	if is_break or rules.current != call_seat:
 		call_pocket = -1   # siyah cebi seçimi ziyaret boyunca kalır, sıra değişince sıfırlanır
 	call_seat = rules.current
@@ -567,6 +719,8 @@ func _start_turn(zone: int, is_break: bool = false) -> void:
 		remote_seen = false
 		remote_place = false
 		remote_power = 0.0
+		power_place_anchor = sim.pos[0]
+		_arm_power_turn()
 		overlay.queue_redraw()
 		return
 	if mode == "net" and net_auto and _snooker() and rules.should_concede(sim, rules.current):
@@ -576,12 +730,15 @@ func _start_turn(zone: int, is_break: bool = false) -> void:
 		if autoplay and _snooker() and rules.should_concede(sim, rules.current):
 			_concede(rules.current)
 			return
+		power_place_anchor = sim.pos[0]
 		_bot_begin(ball_in_hand, is_break)
+		_arm_power_turn()
 		return
 	if ball_in_hand:
 		st = St.PLACE
 		if not sim.is_free(sim.pos[0], 0) or not rules.in_zone(sim, sim.pos[0], zone):
 			sim.pos[0] = _free_spot(rules.default_place(sim))
+		power_place_anchor = sim.pos[0]   # Fareyle taşınan konum tıklanana kadar kesin değildir.
 		_sync_ball(0)
 	else:
 		st = St.AIM
@@ -592,6 +749,8 @@ func _start_turn(zone: int, is_break: bool = false) -> void:
 			_aim_zoom()
 		else:
 			view.focus_on(sim.pos[0])   # yakınken sıra gelince beyaz topa kay
+	power_place_anchor = sim.pos[0]
+	_arm_power_turn()
 	overlay.queue_redraw()
 
 
@@ -655,6 +814,12 @@ func _stat_predict(dir: Vector2) -> void:
 
 ## Kural sonucu: _after_result'tan (yerel ve çevrimiçi misafir). shooter = vuran koltuk
 func _stat_result(res: Dictionary, shooter: int) -> void:
+	if res.get("clock_foul", false):
+		mstats.time_foul(shooter, int(res.get("penalty", 0)))
+		if _snooker():
+			var sn := rules as Snooker
+			mstats.set_scores(sn.scores[0], sn.scores[1])
+		return   # Süre faulü: hayalî vuruş, pot denemesi veya güvenlik kaydetme.
 	var balls := 0
 	for b in shot_pots:
 		if b != 0:
@@ -1011,6 +1176,11 @@ func _draw_call(o: Node2D) -> void:
 
 
 func _shoot(dir: Vector2, pw: float, t: Vector2) -> void:
+	if _power_can_run():
+		var now := Time.get_ticks_usec()
+		if _power_tick(now):
+			return   # Girdi, sıradaki çizim karesinden önce gelse bile geç vuruş sayılmaz.
+		shot_clock.pause(now)
 	t.y = minf(t.y, _draw_limit(dir))   # banda yapışık beyaz: ıstaka bandın üstünden gelir, alt falso verilemez
 	var speed := _pw_to_speed(pw)
 	shot_call = -1
@@ -1019,8 +1189,18 @@ func _shoot(dir: Vector2, pw: float, t: Vector2) -> void:
 			call_pocket = EightBall.auto_call(sim, sim.pos[0])   # bot çağrı vermediyse yaklaşık geometri
 		shot_call = call_pocket
 	if mode == "net":
-		# yalnız vuruş gider; karşı taraf aynı fiziği kendisi hesaplar (beyazın yeri: top elde iken değişmiş olabilir)
-		net.send_shot({"q": net_seq, "d": dir, "v": speed, "sd": t.x * 0.5, "vt": -t.y * 0.5, "pw": pw, "c": sim.pos[0], "call": shot_call})
+		var d := {"q": net_seq, "d": dir, "v": speed, "sd": t.x * 0.5, "vt": -t.y * 0.5, "pw": pw, "c": sim.pos[0], "call": shot_call}
+		if _net_power():
+			d.merge({"pe": power_epoch, "pt": power_turn, "seat": my_seat})
+			if my_seat == 1:
+				if not power_ready or power_waiting_shot:
+					return
+				power_waiting_shot = true
+				st = St.WAIT
+				net.send_shot(d)  # Ev sahibi kabul edene kadar yerel simülasyon yok.
+				overlay.queue_redraw()
+				return
+		net.send_shot(d)
 	_do_shot(dir, speed, t.x * 0.5, -t.y * 0.5, pw)
 
 
@@ -1034,6 +1214,11 @@ func _draw_limit(dir: Vector2) -> float:
 
 
 func _do_shot(dir: Vector2, speed: float, side: float, vert: float, pw: float) -> void:
+	if mode == "practice":
+		practice_checkpoint = {
+			"table": _net_state({}), "rotation": sim.rot.duplicate(),
+			"aim": dir, "tip": Vector2(side, -vert) * 2.0,
+		}
 	shot_dir = dir
 	shot_snap = _net_sim_state()
 	rules.begin_shot(sim)
@@ -1061,8 +1246,133 @@ func _do_shot(dir: Vector2, speed: float, side: float, vert: float, pw: float) -
 	overlay.queue_redraw()
 
 
+## R masayı yeniden dizer; U aynı konuma dönüp farklı bir vuruşu denetir.
+## Çevrimiçi paketler ve fizik kuralları bu özellikten etkilenmez.
+func _practice_can_retry() -> bool:
+	return mode == "practice" and st in [St.AIM, St.PLACE] and not practice_checkpoint.is_empty()
+
+
+func _practice_retry() -> void:
+	if not _practice_can_retry():
+		return
+	_end_drag()
+	spin_drag = false
+	sim.rot.assign(practice_checkpoint["rotation"])
+	_net_set_state(practice_checkpoint["table"])
+	sim.events.clear()
+	sim_acc = 0.0
+	stroke_t = 0.0
+	_start_turn(GameRules.Zone.NONE)
+	aim_dir = practice_checkpoint["aim"]
+	tip = practice_checkpoint["tip"]
+	_update_aim()
+	if view != null and _snooker() and auto_zoom:
+		_aim_zoom()
+	_show_toast("Aynı konum hazır — vuruşu tekrar dene")
+
+
+func _net_power() -> bool:
+	return mode == "net" and power_seconds > 0 and power_epoch > 0
+
+
+func _power_can_run() -> bool:
+	if power_seconds <= 0 or sim.moving or autoplay:
+		return false
+	if _net_power():
+		return my_seat == 0 and st in [St.AIM, St.PLACE, St.BOT, St.REMOTE]
+	return mode in ["bot", "local"] and st in [St.AIM, St.PLACE, St.BOT]
+
+
+func _arm_power_turn() -> void:
+	if not _power_can_run():
+		return
+	shot_clock.resume(Time.get_ticks_usec())
+	if _net_power():
+		net.send_result({"power_turn": true, "pe": power_epoch, "pt": power_turn,
+			"q": net_seq, "rem": power_seconds * PowerShotClock.USEC})
+
+
+func _power_display() -> bool:
+	if _net_power() and my_seat == 1:
+		return power_ready and st in [St.AIM, St.PLACE, St.BOT, St.REMOTE]
+	return _power_can_run()
+
+
+func _power_display_seconds(now: int) -> int:
+	if _net_power() and my_seat == 1:
+		return ceili(float(maxi(0, power_guest_end_us - now)) / float(PowerShotClock.USEC))
+	return shot_clock.seconds_left(now)
+
+
+## true: bu çağrıda eski oyuncunun süresi doldu. Tek bir olay olarak normal faul akışına girer.
+func _power_tick(now: int) -> bool:
+	if not _power_can_run():
+		return false
+	var digit := shot_clock.seconds_left(now)
+	if digit != power_last_digit:
+		power_last_digit = digit
+		overlay.queue_redraw()
+	if not shot_clock.expired(now):
+		return false
+	shot_clock.pause(now)
+	var shooter := rules.current
+	var on_break := rules.is_break
+	var unplaced := st == St.PLACE or (st in [St.BOT, St.REMOTE] and place_zone != GameRules.Zone.NONE)
+	if st == St.BOT:
+		bot_gen += 1  # Geç kalan plan, sıradaki vuruşa yazılamaz.
+		if bot_task >= 0:
+			power_retired_tasks.append(bot_task)
+			bot_task = -1
+		bot_out = {}
+		power_bot_wait.clear()
+	if unplaced:
+		sim.pos[0] = power_place_anchor
+	_end_drag()
+	cue_grab = false
+	spin_drag = false
+	tip = Vector2.ZERO
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+	shot_first = -1
+	shot_rail = false
+	shot_dir = Vector2.ZERO
+	shot_call = -1
+	shot_pocket8 = -1
+	shot_pots.clear()
+	shot_snap = {}
+	rules.begin_shot(sim)
+	var raw := _net_sim_state() if _net_power() else {}
+	var res := rules.judge(sim, {"clock_foul": true, "first": -1, "rail": false, "pots": []})
+	res["clock_foul"] = true
+	if not _snooker():
+		res["reason"] = "Vuruş süresi doldu"
+		if on_break:
+			# Herhangi bir top hareket etmedi: rakip açılışı yapar; istaka açılış gücünde kalır.
+			rules.is_break = true
+			res["zone"] = rules.break_zone()
+	elif unplaced and int(res.get("zone", GameRules.Zone.NONE)) == GameRules.Zone.NONE:
+		res["zone"] = place_zone   # D'de yerleştirme henüz tamamlanmadı.
+	rules.apply(sim, res)
+	if _net_power():
+		net.send_result(_net_state({"q": net_seq, "res": res, "raw": raw,
+			"shooter": shooter, "pe": power_epoch, "pt": power_turn}))
+		print("NET_POWER_TIMEOUT q=%d turn=%d shooter=%d hash=%d" % [net_seq, power_turn, shooter, _net_hash()])
+	_after_result(res, shooter)
+	return true
+
+
 func _process(dt: float) -> void:
 	snd_budget = 5
+	for i in range(power_retired_tasks.size() - 1, -1, -1):
+		if WorkerThreadPool.is_task_completed(power_retired_tasks[i]):
+			WorkerThreadPool.wait_for_task_completion(power_retired_tasks[i])
+			power_retired_tasks.remove_at(i)
+	var now_power := Time.get_ticks_usec()
+	_power_tick(now_power)
+	if _net_power() and my_seat == 1 and _power_display():
+		var digit := _power_display_seconds(now_power)
+		if digit != power_last_digit:
+			power_last_digit = digit
+			overlay.queue_redraw()
 	if pad_k > 1.0:
 		_update_region()
 	if toast_t > 0.0:
@@ -1181,6 +1491,8 @@ func _end_shot() -> void:
 	rules.apply(sim, res)
 	if mode == "net":
 		var d := _net_state({"q": net_seq, "res": res, "raw": raw, "shooter": shooter})
+		if _net_power():
+			d.merge({"pe": power_epoch, "pt": power_turn, "pots": shot_pots.duplicate()})
 		net.send_result(d)
 		print("NET_RESULT q=%d hash=%d %s" % [net_seq, _net_hash(), _state_str()])
 	_after_result(res, shooter)
@@ -1251,7 +1563,7 @@ func _after_result(res: Dictionary, shooter: int) -> void:
 	elif not res["cont"]:
 		_show_toast("Sıra: " + _cur_name())
 	_sync_all()
-	_start_turn(zone)
+	_start_turn(zone, bool(res.get("clock_foul", false)) and rules.is_break)
 
 
 ## Snooker faulü: sıra kendisine geçen oyuncu seçer — kendisi oynar / rakibe tekrar oynatır / (miss) toplar geri, rakip yeniden.
@@ -1287,7 +1599,10 @@ func _choose(opt: String) -> void:
 	if mode == "net" and my_seat == 1:
 		st = St.WAIT
 		if net.connected():
-			net.c_cmd.rpc_id(1, "choice:" + opt)
+			if _net_power():
+				net.c_cmd.rpc_id(1, "pchoice:%d:%d:%s" % [power_epoch, power_turn, opt])
+			else:
+				net.c_cmd.rpc_id(1, "choice:" + opt)
 		overlay.queue_redraw()
 		return
 	_apply_choice(opt)
@@ -1304,7 +1619,10 @@ func _apply_choice(opt: String) -> void:
 		_net_set_sim(shot_snap)
 		zone = GameRules.Zone.NONE
 	if mode == "net" and my_seat == 0:
-		net.send_result(_net_state({"q": net_seq, "choice": opt, "zone": zone, "shooter": off}))
+		var d := _net_state({"q": net_seq, "choice": opt, "zone": zone, "shooter": off})
+		if _net_power():
+			d.merge({"pe": power_epoch, "pt": power_turn})
+		net.send_result(d)
 		print("NET_CHOICE q=%d %s hash=%d" % [net_seq, opt, _net_hash()])
 	_after_choice(opt, zone)
 
@@ -1425,6 +1743,8 @@ func _finish(w: int, why: String) -> void:
 ## Rakibe karşı maç rekoru (user://rekor.cfg). Bot: zorluğa göre; arkadaş: adına göre (Steam adı / oyuncu adı). Aynı PC 2 kişi tutulmaz.
 func _record_key() -> String:
 	if mode == "bot":
+		if power_seconds > 0:
+			return "Power %s %d sn Bot %s" % ["Snooker" if _snooker() else "8 Top", power_seconds, skill_names[skill_i]]
 		return "Bot " + skill_names[skill_i]
 	if mode == "net":
 		return players[1 - my_seat]
@@ -1436,7 +1756,7 @@ func _record_get() -> Array:
 	if k == "":
 		return []
 	var cf := ConfigFile.new()
-	cf.load("user://rekor.cfg")
+	cf.load(records_config_path)
 	return cf.get_value("rakip", k.replace("/", "_"), [0, 0])
 
 
@@ -1445,12 +1765,12 @@ func _record_result(w: int) -> void:
 	if k == "" or autoplay or net_games > 0:
 		return
 	var cf := ConfigFile.new()
-	cf.load("user://rekor.cfg")
+	cf.load(records_config_path)
 	var r: Array = cf.get_value("rakip", k.replace("/", "_"), [0, 0])
 	var me := my_seat if mode == "net" else 0
 	r[0 if w == me else 1] += 1
 	cf.set_value("rakip", k.replace("/", "_"), r)
-	cf.save("user://rekor.cfg")
+	cf.save(records_config_path)
 
 
 func _show_toast(t: String) -> void:
@@ -1467,6 +1787,11 @@ func _bot_begin(ball_in_hand: bool, is_break: bool) -> void:
 	bot_t = 0.0
 	bot_out = {}
 	bot_from = aim_dir
+	power_bot_wait.clear()
+	if power_seconds > 0 and not power_retired_tasks.is_empty():
+		# Çok yavaş kalan önceki plan varken yeni paralel planları üst üste yığma.
+		power_bot_wait.assign([ball_in_hand, is_break])
+		return
 	if is_break and not _snooker():
 		var p := Vector2(-HX * 0.5, rng.randf_range(-0.12, 0.12))
 		sim.pos[0] = p
@@ -1480,13 +1805,23 @@ func _bot_begin(ball_in_hand: bool, is_break: bool) -> void:
 	var sd := rng.randi()
 	var gen := bot_gen
 	var ctx := {"want": (rules as Snooker).want} if _snooker() else {}
+	var planner := bot
+	if power_seconds > 0:
+		planner = PoolBot.new()
+		planner.skill = bot.skill
+		planner.level = bot.level
+		planner.parallel = bot.parallel
 	bot_task = WorkerThreadPool.add_task(func() -> void:
-		var res := bot.plan(snap, tg, ball_in_hand, sd, ctx)
+		var res := planner.plan(snap, tg, ball_in_hand, sd, ctx)
 		if gen == bot_gen:
 			bot_out = res)
 
 
 func _bot_process(dt: float) -> void:
+	if not power_bot_wait.is_empty():
+		if not power_retired_tasks.is_empty():
+			return
+		_bot_begin(power_bot_wait[0], power_bot_wait[1])
 	bot_t += dt
 	overlay.queue_redraw()
 	if bot_phase == 0:
@@ -1530,6 +1865,12 @@ func _bot_process(dt: float) -> void:
 # ================================================================ giriş
 
 func _input(e: InputEvent) -> void:
+	if profile_open and e is InputEventKey:
+		var key := e as InputEventKey
+		if key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
+			_close_player_form(false)
+			get_viewport().set_input_as_handled()
+		return  # LineEdit işlesin; W/A/S/D, Tab istatistiği ve masa kısayolları çalışmasın.
 	if e is InputEventKey and (e as InputEventKey).keycode == KEY_TAB:
 		# Tab basılı tutulunca istatistik katmanı (bırakınca kapanır)
 		if not (e as InputEventKey).echo and not ip_edit.has_focus():
@@ -1652,6 +1993,8 @@ func _on_click() -> void:
 			return
 	if st == St.MENU or st == St.OVER or net_pop or not _human_turn():
 		return
+	if _power_tick(Time.get_ticks_usec()):
+		return
 	if mouse.distance_to(SPIN_C) < SPIN_R + 4:
 		spin_drag = true
 		_set_tip()
@@ -1747,6 +2090,10 @@ func _on_key(k: InputEventKey) -> void:
 				_resume()
 			else:
 				_open_menu()
+		KEY_C:
+			if st in [St.AIM, St.PLACE] and _human_turn() and not dragging and not net_pop:
+				_select_cue(CueStyles.next_id(cue_style))
+				_show_toast("Istaka: " + str(CueStyles.LABELS[cue_style]))
 		KEY_T:
 			_toggle_top()
 		KEY_Z:
@@ -1759,6 +2106,8 @@ func _on_key(k: InputEventKey) -> void:
 		KEY_R:
 			if mode == "practice" and st != St.MENU:
 				_new_game("practice")
+		KEY_U:
+			_practice_retry()
 		KEY_LEFT, KEY_RIGHT:
 			if st == St.AIM and _human_turn():
 				var a := 0.0004 if k.shift_pressed else 0.002
@@ -1767,6 +2116,19 @@ func _on_key(k: InputEventKey) -> void:
 		KEY_W, KEY_S, KEY_A, KEY_D:
 			var dv := {KEY_W: Vector2.UP, KEY_S: Vector2.DOWN, KEY_A: Vector2.LEFT, KEY_D: Vector2.RIGHT}
 			tip = (tip + (dv[k.keycode] as Vector2) * 0.2).limit_length(1.0)
+
+
+func _exit_tree() -> void:
+	bot_gen += 1
+	if bot_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(bot_task)
+		bot_task = -1
+	for task in power_retired_tasks:
+		WorkerThreadPool.wait_for_task_completion(task)
+	power_retired_tasks.clear()
+	for path in test_config_paths:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
 func _notification(what: int) -> void:
@@ -1797,13 +2159,26 @@ func _toggle_top() -> void:
 
 
 func _button(id: String) -> void:
+	if id.begins_with("cue_style:"):
+		var pick := id.trim_prefix("cue_style:")
+		if pick in CueStyles.IDS:
+			_select_cue(pick)
+		return
 	if id.begins_with("net_") or (mode == "net" and id in ["menu", "again"]):
 		_net_button(id)
 		overlay.queue_redraw()
 		return
 	match id:
+		"profile_open":
+			_open_player_form()
+		"profile_cancel":
+			_close_player_form(false)
+		"profile_save":
+			_close_player_form(true)
 		"menu":
 			_open_menu()
+		"practice_retry":
+			_practice_retry()
 		"resume":
 			_resume()
 		"pin":
@@ -1838,6 +2213,11 @@ func _button(id: String) -> void:
 		"g_pool", "g_snooker":
 			game_id = id.substr(2)
 			_save_prefs()
+		"power_off", "power_on", "power_5", "power_10", "power_15":
+			power_pref = id != "power_off"
+			if id in ["power_5", "power_10", "power_15"]:
+				power_seconds_pref = int(id.substr(6))
+			_save_prefs()
 		"g_tavla":
 			if net.mode == "":
 				_go_tavla()
@@ -1858,7 +2238,11 @@ func _button(id: String) -> void:
 func _open_menu() -> void:
 	if st == St.MENU:
 		return
+	var now := Time.get_ticks_usec()
+	_power_tick(now)
+	shot_clock.pause(now)
 	menu_from = st if st != St.OVER else -1
+	menu_game_from = game_id
 	dragging = false
 	cue_grab = false
 	power = 0.0
@@ -1867,8 +2251,13 @@ func _open_menu() -> void:
 
 func _resume() -> void:
 	if menu_from >= 0 and mode != "":
+		if not menu_game_from.is_empty():
+			game_id = menu_game_from
 		st = menu_from as St
 		menu_from = -1
+		menu_game_from = ""
+		if _power_can_run():
+			shot_clock.resume(Time.get_ticks_usec())
 
 
 func _update_aim() -> void:
@@ -2090,12 +2479,16 @@ func _draw_overlay() -> void:
 		_draw_stats(o, 0, true)   # Tab: yarı saydam istatistik katmanı
 	ip_want = false
 	if st == St.MENU:
-		if net_panel and net_friends:
+		if profile_open:
+			_draw_player_form(o)
+		elif net_panel and net_friends:
 			_draw_net_friends(o)
 		elif net_panel:
 			_draw_net_panel(o)
 		else:
 			_draw_menu(o)
+		if not profile_open and net.mode == "" and not net_friends:
+			_btn(o, Rect2(789, 66, 150, 32), "Oyuncu adları", "profile_open", false, 14)
 	elif st == St.OVER:
 		_draw_over(o)
 	elif st == St.CHOICE:
@@ -2195,8 +2588,29 @@ func _rail_dist(p: Vector2, d: Vector2) -> float:
 	return maxf(t, 0.0)
 
 
-func _draw_cue(o: Node2D, base: Vector2, dir: Vector2, gap: float, alpha: float) -> void:
+func _select_cue(id: String) -> void:
+	var selected := CueStyles.normalize(id)
+	if selected == cue_style:
+		return
+	cue_style = selected
+	_save_prefs()
 	if view != null:
+		view.set_cue_style(_shown_cue())
+	overlay.queue_redraw()
+
+
+## Yerel tercih diğer oyuncuya aktarılmaz; bot ve uzaktaki oyuncu ekranda klasik istakayla kalır.
+## Aynı cihazdaki iki kişi tek görünüm tercihini paylaşır.
+func _shown_cue() -> String:
+	if (mode == "net" and rules.current != my_seat) or (mode == "bot" and rules.current != 0):
+		return CueStyles.DEFAULT
+	return cue_style
+
+
+func _draw_cue(o: Node2D, base: Vector2, dir: Vector2, gap: float, alpha: float) -> void:
+	var style := _shown_cue()
+	if view != null:
+		view.set_cue_style(style)
 		var rp := _rpx()
 		var others: Array = []
 		for i in range(1, sim.pos.size()):
@@ -2205,7 +2619,7 @@ func _draw_cue(o: Node2D, base: Vector2, dir: Vector2, gap: float, alpha: float)
 		view.show_cue(sim.pos[0], dir, maxf(gap - rp, 0.0) / rp * R, alpha, others)
 		return
 	var u := -dir
-	if cue_tex != null:
+	if cue_tex != null and style == CueStyles.DEFAULT:
 		var L := 1.47 * SCALE
 		var s := L / float(cue_tex.get_width())
 		var h := cue_tex.get_height() * s * 1.3
@@ -2217,14 +2631,13 @@ func _draw_cue(o: Node2D, base: Vector2, dir: Vector2, gap: float, alpha: float)
 		o.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
 	var pp := Vector2(-u.y, u.x)
-	var L := 420.0
-	var parts := [[0.0, 3.5, Color("3d7fd6")], [3.5, 11.0, Color("f3efe4")], [11.0, 250.0, Color("e4c993")],
-			[250.0, 290.0, Color("222222")], [290.0, 380.0, Color("5b2c12")], [380.0, 386.0, Color("d8b25c")], [386.0, L, Color("3b1c0b")]]
+	var L := 1.47 * SCALE if cue_tex != null else 420.0
+	var parts := CueStyles.profile(style)
 	for pass_i in 2:
 		var off := Vector2(6, 10) if pass_i == 0 else Vector2.ZERO
 		for p in parts:
-			var s0: float = p[0]
-			var s1: float = p[1]
+			var s0: float = float(p[0]) * L
+			var s1: float = float(p[1]) * L
 			var w0 := lerpf(1.4, 3.2, s0 / L)
 			var w1 := lerpf(1.4, 3.2, s1 / L)
 			var a := base + off + u * (gap + s0)
@@ -2299,7 +2712,11 @@ func _draw_hud(o: Node2D) -> void:
 	_pin_btn(o, Rect2(76, 9, 30, 28))
 	if mode == "practice":
 		o.draw_string(font_b, Vector2(120, 29), "Serbest antrenman", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, CREAM)
-		o.draw_string(font, Vector2(282, 29), "R: yeniden diz", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(CREAM, 0.6))
+		o.draw_string(font, Vector2(286, 29), "R: yeniden diz", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(CREAM, 0.6))
+		if _practice_can_retry():
+			_btn(o, Rect2(419, 9, 223, 28), "U · Vuruşu tekrar dene", "practice_retry", false, 14, true)
+		elif practice_checkpoint.is_empty():
+			o.draw_string(font, Vector2(419, 29), "İlk vuruştan sonra tekrar dene", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(CREAM, 0.54))
 	elif mode != "" and _snooker():
 		_player_panel(o, 0, Rect2(116, 4, 228, 38), false)
 		_player_panel(o, 1, Rect2(576, 4, 204, 38), true)
@@ -2572,8 +2989,15 @@ func _draw_spin_widget(o: Node2D) -> void:
 	var tp := c + Vector2(tip.x, minf(tip.y, lim)) * SPIN_R * 0.8
 	o.draw_circle(tp, 5.0, Color("c62f25"))
 	o.draw_arc(tp, 5.0, 0, TAU, 16, Color(1, 1, 1, 0.8), 1.2, true)
-	o.draw_string(font_b, Vector2(SPIN_C.x - SPIN_R - 60, 29), "FALSO", HORIZONTAL_ALIGNMENT_RIGHT, 52, 14,
-			Color(CREAM, 0.9 if tip != Vector2.ZERO else 0.6))
+	if power_seconds > 0:
+		var active := _power_display()
+		var sec := _power_display_seconds(Time.get_ticks_usec())
+		var ink := (Color("ff9274") if sec <= 3 else GOLD) if active else Color(CREAM, 0.5)
+		o.draw_string(font_b, Vector2(783, 16), "POWER", HORIZONTAL_ALIGNMENT_CENTER, 60, 11, ink)
+		o.draw_string(font_b, Vector2(783, 34), ("%d sn" % sec) if active else "—", HORIZONTAL_ALIGNMENT_CENTER, 60, 16, ink)
+	else:
+		o.draw_string(font_b, Vector2(SPIN_C.x - SPIN_R - 60, 29), "FALSO", HORIZONTAL_ALIGNMENT_RIGHT, 52, 14,
+				Color(CREAM, 0.9 if tip != Vector2.ZERO else 0.6))
 
 
 func _pin_btn(o: Node2D, r: Rect2) -> void:
@@ -2751,7 +3175,7 @@ func _draw_menu(o: Node2D) -> void:
 	o.draw_rect(Rect2(Vector2.ZERO, VIEW), Color(0.03, 0.02, 0.01, 0.72))
 	# içeriğe göre yükseklik (alt boşluk kalmasın; snooker + "Devam et" iken de 540'a sığmalı)
 	var y_end := 100.0 + 60.0 + (32.0 if game_id == "snooker" else 0.0) + 30.0 + (46.0 if menu_from >= 0 else 0.0)
-	var r := Rect2(290, 40, 380, y_end + 254.0 + 10.0 - 40.0)
+	var r := Rect2(290, 14, 380, y_end + 254.0 + 10.0 - 14.0)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color("241911")
 	sb.set_corner_radius_all(16)
@@ -2760,13 +3184,19 @@ func _draw_menu(o: Node2D) -> void:
 	sb.shadow_color = Color(0, 0, 0, 0.6)
 	sb.shadow_size = 18
 	o.draw_style_box(sb, r)
-	o.draw_string(font_b, Vector2(r.position.x, 86), "Chalk & Felt", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 32, GOLD)
-	# oyun türü: iki kart
-	var y := 100.0
+	o.draw_string(font_b, Vector2(r.position.x, 60), "Chalk & Felt", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 32, GOLD)
+	# Oyun türü ve vuruş saati birbirinden bağımsızdır (Power, yerel masa kuralıdır).
+	var y := 74.0
 	var snk := game_id == "snooker"
 	_game_card(o, Rect2(330, y, 146, 54), "8 Top", "g_pool", not snk)
 	_game_card(o, Rect2(484, y, 146, 54), "Snooker", "g_snooker", snk)
-	y += 60.0
+	y += 58.0
+	_btn(o, Rect2(330, y, 68, 24), "Klasik", "power_off", not power_pref, 13)
+	_btn(o, Rect2(402, y, 76, 24), "Power", "power_on", power_pref, 13)
+	for i in PowerShotClock.OPTIONS.size():
+		var s: int = PowerShotClock.OPTIONS[i]
+		_btn(o, Rect2(482 + i * 50, y, 48, 24), "%d sn" % s, "power_%d" % s, power_pref and power_seconds_pref == s, 13)
+	y += 28.0
 	if snk:
 		o.draw_string(font, Vector2(330, y + 18), "Kırmızı:", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(CREAM, 0.7))
 		for i in 3:
@@ -2785,16 +3215,41 @@ func _draw_menu(o: Node2D) -> void:
 	for i in 4:
 		_btn(o, Rect2(330 + i * 76, y + 45, 72, 28), skill_names[i], "s%d" % i, skill_i == i, 14)
 	_btn(o, Rect2(330, y + 80, 147, 40), "Aynı PC, 2 kişi", "local", false, 15)
-	_btn(o, Rect2(483, y + 80, 147, 40), "Arkadaşla oyna", "net_open", false, 15)
+	_btn(o, Rect2(483, y + 80, 147, 40), "Arkadaşla Power" if power_pref else "Arkadaşla oyna", "net_open", false, 15)
 	_btn(o, Rect2(330, y + 126, 147, 40), "Serbest antrenman", "practice", false, 15)
 	_btn(o, Rect2(483, y + 126, 147, 40), "Tavla", "g_tavla", false, 16)
 	var hy := y + 186
 	o.draw_string(font, Vector2(r.position.x, hy), "Sol ya da sağ tuşu basılı tut, geri çek, bırak: vuruş", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
-	o.draw_string(font, Vector2(r.position.x, hy + 32), "Istakayı tutup sürükle: nişanı çevir", HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
+	var hint := ("Power %s: %d sn · süre dolarsa faul" % ["Snooker" if snk else "8 Top", power_seconds_pref]) if power_pref else "Istakayı tutup sürükle: nişanı çevir"
+	o.draw_string(font, Vector2(r.position.x, hy + 32), hint, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, GOLD if power_pref else Color(CREAM, 0.6))
 	var h2 := "Tekerlek: yakınlaş · Shift: ince nişan · Y: oto yakınlaşma" if snk else "Tekerlek: yakınlaş · Shift: ince nişan · Kenarlar: boyut"
 	o.draw_string(font, Vector2(r.position.x, hy + 16), h2, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 13, Color(CREAM, 0.6))
 	_btn(o, Rect2(330, hy + 42, 147, 26), "Kılavuz: " + GUIDE_NAMES[guide_lvl], "guide", guide_lvl == 0, 13)
 	_btn(o, Rect2(483, hy + 42, 147, 26), "Şeffaf kenar: " + ("açık" if seffaf else "kapalı"), "seffaf", seffaf, 13)
+	_draw_cue_selector(o)
+
+
+func _draw_cue_selector(o: Node2D) -> void:
+	var rack := Rect2(704, 128, 214, 188)
+	_panel(o, rack, Color("261b15"), 12)
+	o.draw_string(font_b, rack.position + Vector2(14, 25), "Istaka seçimi", HORIZONTAL_ALIGNMENT_LEFT, 188, 18, CREAM)
+	for i in CueStyles.IDS.size():
+		var id: String = CueStyles.IDS[i]
+		var r := Rect2(rack.position + Vector2(10, 36 + i * 37), Vector2(rack.size.x - 20, 32))
+		var selected := id == cue_style
+		var hover := r.has_point(mouse)
+		var face := StyleBoxFlat.new()
+		face.bg_color = Color("4d391f") if selected else (Color("3d2d21") if hover else Color("2d2119"))
+		face.border_color = GOLD if selected else Color("514130")
+		face.set_border_width_all(1)
+		face.set_corner_radius_all(6)
+		o.draw_style_box(face, r)
+		CueStyles.draw_sample(o, Rect2(r.position + Vector2(9, 6), Vector2(79, 20)), id)
+		o.draw_string(font_b, r.position + Vector2(97, 21), str(CueStyles.LABELS[id]), HORIZONTAL_ALIGNMENT_LEFT, 79, 14, GOLD if selected else CREAM)
+		if selected:
+			o.draw_circle(r.position + Vector2(181, 16), 3, GOLD)
+		buttons.append([r, "cue_style:" + id])
+	o.draw_string(font, rack.position + Vector2(14, 169), "C: nişanda istakayı değiştir", HORIZONTAL_ALIGNMENT_LEFT, 188, 12, Color(CREAM, 0.7))
 
 
 ## Menüde oyun türü kartı: küçük masa çizimi + ad
@@ -3038,6 +3493,9 @@ func _net_args() -> void:
 	for a in ua:
 		if a == "--net-auto":
 			net_auto = true
+		elif a.begins_with("--net-power="):
+			power_seconds_pref = PowerShotClock.valid_seconds(int(a.substr(12)))
+			power_pref = true
 		elif a.begins_with("--net-games="):
 			net_games = int(a.substr(12))
 		elif a.begins_with("--net-act="):
@@ -3250,27 +3708,55 @@ func _net_guest_cmd(cmd: String) -> void:
 		_concede(1)
 	elif cmd == "again" and st == St.OVER:
 		_new_game("net")
-	elif cmd.begins_with("choice:") and st == St.WAIT and not foul_pend.is_empty() and rules.current == 1:
-		_apply_choice(cmd.substr(7))
+	elif st == St.WAIT and not foul_pend.is_empty() and rules.current == 1:
+		if _net_power():
+			var fields := cmd.split(":")
+			if fields.size() == 4 and fields[0] == "pchoice" and int(fields[1]) == power_epoch and int(fields[2]) == power_turn and fields[3] in foul_pend["options"]:
+				_apply_choice(fields[3])
+		elif cmd.begins_with("choice:"):
+			_apply_choice(cmd.substr(7))
 
 
 ## 10 Hz izleme paketi: sıra bendeyken ıstakanın yönü, güç çekişi, falso, top elde iken beyazın yeri
 func _net_watch_data() -> Dictionary:
-	if mode != "net" or rules.current != my_seat:
+	if mode != "net":
 		return {}
-	if st == St.AIM or (st == St.BOT and bot_phase >= 1):
-		return {"q": net_seq, "a": aim_dir, "p": power if (dragging or st == St.BOT) else 0.0, "t": tip, "pl": false, "k": call_pocket}
-	if st == St.PLACE:
-		return {"q": net_seq, "a": aim_dir, "p": 0.0, "t": tip, "pl": true, "c": sim.pos[0]}
-	return {}
+	var d := {}
+	if _net_power() and my_seat == 0 and _power_can_run():
+		d = {"q": net_seq, "pe": power_epoch, "pt": power_turn, "rem": shot_clock.left_us(Time.get_ticks_usec())}
+	if rules.current == my_seat:
+		if st == St.AIM or (st == St.BOT and bot_phase >= 1):
+			d.merge({"q": net_seq, "a": aim_dir, "p": power if (dragging or st == St.BOT) else 0.0, "t": tip, "pl": false, "k": call_pocket}, true)
+		elif st == St.PLACE:
+			d.merge({"q": net_seq, "a": aim_dir, "p": 0.0, "t": tip, "pl": true, "c": sim.pos[0]}, true)
+	if _net_power() and not d.is_empty():
+		d["pe"] = power_epoch
+		d["pt"] = power_turn
+		if my_seat == 1 and not power_ready:
+			return {}
+	return d
 
 
 func _net_apply_watch(d: Dictionary) -> void:
-	if mode != "net" or st != St.REMOTE or int(d.get("q", -1)) != net_seq:
+	if mode != "net" or int(d.get("q", -1)) != net_seq:
+		return
+	if _net_power():
+		if not _power_packet(d):
+			return
+		if my_seat == 1 and power_ready and d.has("rem"):
+			var next_deadline := Time.get_ticks_usec() + clampi(int(d["rem"]), 0, power_seconds * PowerShotClock.USEC)
+			power_guest_end_us = mini(power_guest_end_us, next_deadline)
+		if not (d.get("a") is Vector2 and d.get("t") is Vector2 and d.get("pl") is bool and (d.get("p") is float or d.get("p") is int)):
+			return
+		if not d["a"].is_finite() or not d["t"].is_finite() or not is_finite(float(d["p"])):
+			return
+		if d["pl"] and not _power_legal_cue(d.get("c")):
+			return
+	if st != St.REMOTE:
 		return
 	remote_aim = d["a"]
-	remote_power = d["p"]
-	tip = d["t"]
+	remote_power = clampf(float(d["p"]), 0.0, 1.0) if _net_power() else d["p"]
+	tip = (d["t"] as Vector2).limit_length(1.0) if _net_power() else d["t"]
 	remote_place = d["pl"]
 	call_pocket = int(d.get("k", -1))
 	if remote_place:
@@ -3285,8 +3771,62 @@ func _net_apply_watch(d: Dictionary) -> void:
 
 
 ## Rakibin vuruşu (ev sahibinde hemen; misafirde sıraya girer, _net_pump işler)
+func _power_packet(d: Dictionary) -> bool:
+	return d.get("pe") is int and d.get("pt") is int and d["pe"] == power_epoch and d["pt"] == power_turn
+
+
+func _power_legal_cue(c: Variant) -> bool:
+	if not c is Vector2 or not c.is_finite():
+		return false
+	if place_zone == GameRules.Zone.NONE:
+		return c.distance_squared_to(power_place_anchor) < 1e-10
+	return rules.in_zone(sim, c, place_zone) and sim.is_free(c, 0)
+
+
+func _net_power_shot(d: Dictionary) -> void:
+	if not _power_packet(d) or int(d.get("q", -1)) != net_seq:
+		return
+	if my_seat == 0:
+		if st != St.REMOTE or rules.current != 1 or _power_tick(Time.get_ticks_usec()):
+			return
+		if not _power_legal_cue(d.get("c")) or not d.get("d") is Vector2 or not d["d"].is_finite() or absf(d["d"].length_squared() - 1.0) > 0.01:
+			return
+		for k in ["pw", "sd", "vt"]:
+			if not (d.get(k) is float or d.get(k) is int) or not is_finite(float(d[k])):
+				return
+		var pocket := int(d.get("call", -1))
+		if _eight_only() and (pocket < 0 or pocket >= sim.pockets.size()):
+			return
+		var p := float(d["pw"])
+		if p <= 0.02 or p > 1.0 or absf(float(d["sd"])) > 0.5001 or absf(float(d["vt"])) > 0.5001:
+			return
+		var dir: Vector2 = d["d"]
+		var tv := Vector2(float(d["sd"]), -float(d["vt"])) * 2.0
+		tv = tv.limit_length(1.0)
+		sim.pos[0] = d["c"]
+		tv.y = minf(tv.y, _draw_limit(dir))
+		var accepted := {"pe": power_epoch, "pt": power_turn, "q": net_seq, "seat": 1,
+			"c": sim.pos[0], "d": dir, "v": _pw_to_speed(p), "pw": p, "sd": tv.x * 0.5,
+			"vt": -tv.y * 0.5, "call": pocket}
+		shot_clock.pause(Time.get_ticks_usec())
+		net.send_shot(accepted)
+		_net_apply_shot(accepted)
+		print("NET_POWER_ACCEPT q=%d turn=%d shooter=1" % [net_seq, power_turn])
+	else:
+		var who := int(d.get("seat", -1))
+		if who != rules.current or not ((who == 0 and st == St.REMOTE) or (who == 1 and st == St.WAIT and power_waiting_shot)):
+			return
+		power_waiting_shot = false
+		# Sunucu onayından önce misafir kendi vuruşunu simüle etmez.
+		st = St.REMOTE
+		_net_apply_shot(d)
+
+
 func _net_remote_shot(d: Dictionary) -> void:
 	if mode != "net":
+		return
+	if _net_power():
+		_net_power_shot(d)
 		return
 	if my_seat == 1:
 		net_queue.append(["shot", d])
@@ -3310,14 +3850,51 @@ func _net_apply_shot(d: Dictionary) -> void:
 func _net_client_start(d: Dictionary) -> void:
 	if net.mode != "client":
 		return
+	_close_player_form(false)
 	print("NET_START guest game=%s reds=%d" % [d["game"], int(d["reds"])])
 	_end_drag()
 	_new_game("net", d)
 
 
 func _net_client_result(d: Dictionary) -> void:
-	if mode == "net":
+	if mode != "net":
+		return
+	if not _net_power():
 		net_queue.append(["result", d])
+		return
+	if int(d.get("pe", -1)) != power_epoch or int(d.get("q", -1)) != net_seq:
+		return
+	if d.get("power_turn", false):
+		var tag := int(d.get("pt", -1))
+		if tag != power_turn + 1:
+			return
+		power_turn = tag
+		power_ready = true
+		power_guest_end_us = Time.get_ticks_usec() + clampi(int(d.get("rem", 0)), 0, power_seconds * PowerShotClock.USEC)
+		overlay.queue_redraw()
+		return
+	if not _power_packet(d):
+		return
+	if d.has("choice"):
+		if not foul_pend.is_empty() and power_closed_turn == power_turn:
+			_net_apply_result(d)
+		return
+	if power_closed_turn >= power_turn or not d.get("res") is Dictionary:
+		return
+	power_closed_turn = power_turn
+	power_ready = false
+	power_waiting_shot = false
+	_end_drag()
+	cue_grab = false
+	spin_drag = false
+	if d["res"].get("clock_foul", false):
+		shot_pots.clear()
+		shot_snap = {}
+		print("NET_POWER_TIMEOUT q=%d turn=%d shooter=%d" % [net_seq, power_turn, int(d["shooter"])])
+	elif d.has("pots"):
+		shot_pots.assign(d["pots"])
+	# Yeni saati yerel fizik kuyruğunda bekletme; güvenilir ev sahibi sonucuna geç.
+	_net_apply_result(d)
 
 
 func _net_client_over(d: Dictionary) -> void:
@@ -3364,13 +3941,13 @@ func _net_apply_result(d: Dictionary) -> void:
 		return
 	if int(d["q"]) != net_seq:
 		print("NET_WARN guest sonuç sırası q=%d yerel=%d" % [int(d["q"]), net_seq])
-	if st == St.WAIT:
+	if st == St.WAIT and not d.get("res", {}).get("clock_foul", false):
 		var raw: Dictionary = d["raw"]
 		var mine := _net_sim_state()
 		if raw["pos"] != mine["pos"] or raw["on"] != mine["on"]:
 			net_drift += 1
 			print("NET_DRIFT q=%d" % int(d["q"]))
-	else:
+	elif not d.get("res", {}).get("clock_foul", false):
 		print("NET_SKIP q=%d (yerel fizik gecikti, sonuca atlandı)" % int(d["q"]))
 	sim.moving = false
 	sim.events.clear()
@@ -3581,6 +4158,7 @@ func _draw_net_pop(o: Node2D) -> void:
 	_btn(o, Rect2(380, 200, 200, 40), "Devam et", "net_resume", false, 17, true)
 	_btn(o, Rect2(380, 248, 200, 40), "Pes et", "net_concede", false, 16)
 	_btn(o, Rect2(380, 296, 200, 40), "Masadan ayrıl", "net_leave", false, 16)
+	_draw_cue_selector(o)
 
 
 # ================================================================ test: otomatik ekran görüntüsü

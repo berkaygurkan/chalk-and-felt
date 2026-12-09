@@ -302,6 +302,11 @@ func judge(sim: PoolSim, shot: Dictionary) -> Dictionary:
 			if b != want and b != fb_nom:
 				reasons.append("%s cebe girdi" % name_of(b))
 				pen = maxi(pen, value_of(b))
+	if shot.get("clock_foul", false):
+		# Süre doldu: vuruş yapılmadı. Değen top kurtarmaz; miss / üç miss uygulanmaz.
+		reasons.assign(["Vuruş süresi doldu"])
+		first_fail = false
+		pen = maxi(4, value_of(want))   # renk sırasında 5, 6 veya 7 puan olabilir
 	pen = mini(pen, 7)
 	var foul := not reasons.is_empty()
 	r["nominated"] = nominated

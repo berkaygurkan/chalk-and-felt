@@ -27,6 +27,7 @@ var mode := ""                  # "" | host | client
 var status := ""
 var peer_id := 0                # karşı taraf (ev sahibinde misafirin kimliği, misafirde 1)
 var peer_name := ""
+var peer_power := false  # Tek arkadaş bağlantısına ait özellik el sıkışması.
 var steam = null
 var steam_ok := false
 var steam_app := 0
@@ -75,13 +76,31 @@ func _steam_setup() -> void:
 		pending_join = int(args[i + 1])
 
 
+static func clean_name(raw: String) -> String:
+	var result := ""
+	for i in mini(raw.length(), 128):
+		var c := raw.unicode_at(i)
+		if c == 9 or c == 10 or c == 13 or c == 160:
+			result += " "
+		elif c >= 32 and not (c >= 127 and c <= 159) and c not in [0x061c, 0x200e, 0x200f] and not (c >= 0x2028 and c <= 0x202e) and not (c >= 0x2066 and c <= 0x2069):
+			result += String.chr(c)
+	return " ".join(result.split(" ", false)).substr(0, 14).strip_edges()
+
+
 func my_name() -> String:
-	if steam_ok:
-		return str(steam.getPersonaName()).substr(0, 14)
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--name="):
-			return a.substr(7).substr(0, 14)
-	return OS.get_environment("USERNAME").substr(0, 14) if OS.has_environment("USERNAME") else "Oyuncu"
+			var override := clean_name(a.substr(7))
+			if not override.is_empty():
+				return override
+	if g != null and not g.profile_name.is_empty():
+		return g.profile_name
+	if steam_ok:
+		var steam_name := clean_name(str(steam.getPersonaName()))
+		if not steam_name.is_empty():
+			return steam_name
+	var platform_name := clean_name(OS.get_environment("USERNAME"))
+	return platform_name if not platform_name.is_empty() else "Oyuncu"
 
 
 func host_steam() -> bool:
@@ -277,6 +296,7 @@ func leave() -> void:
 	mode = ""
 	peer_id = 0
 	peer_name = ""
+	peer_power = false
 
 
 func connected() -> bool:
@@ -289,6 +309,7 @@ func _on_peer_connected(id: int) -> void:
 		if peer_id != 0:
 			return          # masa dolu (ENet'te zaten 1 misafir sınırı var)
 		peer_id = id
+		peer_power = false
 	elif mode == "client" and id == 1:
 		peer_id = 1
 
@@ -296,12 +317,15 @@ func _on_peer_connected(id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if id == peer_id:
 		peer_id = 0
+		peer_power = false
 		g._net_peer_lost.call_deferred()   # sinyal ENet poll içinden gelir: peer orada kapatılmasın
 
 
 func _on_connected() -> void:
 	peer_id = 1
 	status = "Bağlandı. Ev sahibinin masası kuruluyor…"
+	# Aynı güvenilir kanal: eski Klasik sürümler bilinmeyen komutu yok sayar.
+	c_cmd.rpc_id(1, "caps:power1")
 	c_hello.rpc_id(1, my_name(), VERSION)
 	g._net_changed()
 
@@ -380,9 +404,14 @@ func send_over(d: Dictionary) -> void:
 func c_hello(pname: String, ver: int) -> void:
 	if mode != "host" or multiplayer.get_remote_sender_id() != peer_id:
 		return
-	peer_name = pname.substr(0, 14)
+	peer_name = clean_name(pname)
 	if ver != VERSION:
 		s_bye.rpc_id(peer_id, "Sürümler farklı: ikiniz de oyunun son sürümünü kullanın.")
+		return
+	if g.power_pref and not peer_power:
+		s_bye.rpc_id(peer_id, "Bu masa Power: iki oyuncunun da Power destekleyen bir sürüm kullanması gerekiyor.")
+		status = "Arkadaşının sürümü Power desteklemiyor."
+		g._net_changed()
 		return
 	g._net_guest_ready()
 
@@ -396,7 +425,10 @@ func c_shot(d: Dictionary) -> void:
 @rpc("any_peer", "reliable")
 func c_cmd(cmd: String) -> void:
 	if mode == "host" and multiplayer.get_remote_sender_id() == peer_id:
-		g._net_guest_cmd(cmd)
+		if cmd == "caps:power1":
+			peer_power = true
+		else:
+			g._net_guest_cmd(cmd)
 
 
 @rpc("authority", "reliable")
